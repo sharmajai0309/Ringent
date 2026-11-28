@@ -22,7 +22,7 @@ email-validator==2.3.0
 # Bundle the full IANA tz database (incl. deprecated "backward" aliases like
 # Asia/Calcutta) so ZoneInfo resolves timezones the trimmed system tzdata omits.
 tzdata==2026.5
-posthog==7.71.0
+posthog==8.2.7
 fastmcp==4.1.6
 tuner-pipecat-sdk==0.2.4
 # Pin the reviewed wheel bytes, not only the package version.
