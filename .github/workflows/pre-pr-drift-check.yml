@@ -38,7 +38,7 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth"             submodule update --init --recursive --depth 1
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
