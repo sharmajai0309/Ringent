@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout repo (with pipecat submodule)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Credentials stay off so the submodule step below uses its own token.
           persist-credentials: false
