@@ -1,0 +1,53 @@
+name: Security scan
+
+# Known-vulnerability scan of the API's Python dependencies and the UI's npm
+# dependencies. Runs weekly, on demand, and on pull requests that change them.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * 1"
+  pull_request:
+    branches: [main]
+    paths:
+      - "api/requirements*.txt"
+      - "ui/package.json"
+      - "ui/package-lock.json"
+      - ".github/workflows/security-scan.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Audit API dependencies
+        run: |
+          pip install --quiet pip-audit uv
+          # Resolve the way the images install (api/overrides.txt lifts
+          # pipecat's Pillow<13 cap), then audit exactly what that resolved.
+          # The pipecat submodule is audited in its own repository.
+          uv pip compile api/requirements.txt --override api/overrides.txt \
+            --python-version 3.13 -o resolved.txt
+          pip-audit --requirement resolved.txt --no-deps --disable-pip \
+            --progress-spinner off --desc on
+
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Audit UI production dependencies
+        run: npm audit --omit=dev --audit-level=high

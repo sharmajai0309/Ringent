@@ -1,0 +1,81 @@
+---
+title: "Billing and Razorpay"
+description: "Prepaid wallets, per-second call charging, and Razorpay top-ups."
+---
+
+Ringent bills organizations from a prepaid wallet. Customers top up with
+Razorpay (UPI, cards, netbanking) from the **Billing** page, and every completed
+call is charged per second at your platform price.
+
+There are two prices:
+
+| Customer's model setup | Price setting | What it covers |
+|---|---|---|
+| **Ringent Managed** | `BILLING_MANAGED_PRICE_PER_MINUTE_MINOR` | Your platform fee **and** the AI model, transcription and voice, which run on your own provider keys |
+| **Own keys** (Voice Pipeline or Speech to Speech) | `BILLING_PRICE_PER_MINUTE_MINOR` | Your platform fee only; the customer's providers bill them directly |
+
+The price is fixed when a call starts, so switching model setup mid-call
+doesn't change what that call costs. Set the managed price above what a minute
+costs you at Groq, Deepgram and Sarvam.
+
+## How it works
+
+1. A customer opens **Billing → Add Credits** and picks an amount.
+2. Ringent creates a Razorpay order on the server — the amount always comes
+   from the server, never from the browser.
+3. Razorpay Checkout collects the payment. The checkout signature is verified
+   on the server and the wallet is credited.
+4. A Razorpay webhook credits the wallet too, so a payment is never lost if the
+   customer closes the tab. Each payment is credited exactly once.
+5. When a call completes, its duration is charged to the wallet. New calls are
+   refused while the balance is below the minimum.
+
+Text chat sessions are not charged.
+
+## Setup
+
+1. Create API keys in the Razorpay Dashboard (**Account & Settings → API Keys**).
+2. Set the backend environment:
+
+```bash
+BILLING_ENABLED=true
+BILLING_PRICE_PER_MINUTE_MINOR=200          # ₹2.00 per minute, own keys
+BILLING_MANAGED_PRICE_PER_MINUTE_MINOR=600  # ₹6.00 per minute (GST included), managed models
+BILLING_SIGNUP_CREDIT_MINOR=5000     # optional ₹50 welcome credit
+RAZORPAY_KEY_ID=rzp_live_xxxxx
+RAZORPAY_KEY_SECRET=xxxxx
+RAZORPAY_WEBHOOK_SECRET=choose-a-long-random-secret
+```
+
+3. In the Razorpay Dashboard add a webhook:
+   - **URL:** `https://<your-backend>/api/v1/billing/razorpay/webhook`
+   - **Secret:** the value of `RAZORPAY_WEBHOOK_SECRET`
+   - **Events:** `payment.captured`, `order.paid`
+
+<Note>
+With `BILLING_ENABLED=false` (the default) calls are never blocked or charged.
+Top-ups still work when Razorpay keys are set, which is useful for testing with
+Razorpay test-mode keys.
+</Note>
+
+## Wallet activity
+
+The Billing page lists every balance change: top-ups, welcome and trial credits
+and per-call usage, each linked to its call run.
+
+## Business accounts
+
+A [business account](/getting-started/create-your-account) opens on **Overview**,
+which puts the wallet first: the balance, the price per minute, roughly how many
+minutes are left, **Add Credits** and the last five movements.
+
+The price shown follows the account's model setup (see the table above). A
+business that has not been moved onto Ringent Managed models yet sees the own-keys
+price until it is.
+
+## Trial credit for new businesses
+
+An administrator can give every new *business* account a one-time credit from
+the [Admin panel](/configurations/admin-panel). It appears in the wallet as
+**Trial credit**. `BILLING_SIGNUP_CREDIT_MINOR` is the older, type-independent
+alternative that credits every new organization.

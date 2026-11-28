@@ -1,0 +1,31 @@
+---
+title: "Quick setup for a business"
+description: "Get a phone number answering calls with a ready-made booking agent in four steps."
+---
+
+Quick setup is for **business** accounts. You give your business details and your Plivo number; Ringent creates the agent, its voice and the connection, and bills usage from your wallet. Developers who want full control can use [Your first agent](/getting-started/first-agent) instead.
+
+## Before you start
+
+- A Plivo account, and an India number on it with its KYC done. You find the Auth ID and Auth Token on the **Overview** page of the Plivo console.
+- Money in your wallet. New business accounts usually start with a trial credit, see [Billing and Razorpay](/configurations/billing).
+- Your server needs a public HTTPS address so Plivo can reach it (`BACKEND_API_ENDPOINT`).
+
+## The four steps
+
+Open **Quick setup** from the menu. The page shows progress; **Next** stays disabled until the step is valid, and **Back** keeps what you typed.
+
+1. **Your business.** Business name and type (filled in from your sign-up), language (Hindi or English), whether the agent sounds like a woman or a man, and optional facts the agent may tell callers: opening hours, address, prices. The agent never invents anything that is not written here.
+2. **Your Plivo number.** Auth ID, number (with country code, for example `+918012345678`) and Auth Token.
+3. **Extras (optional).** Opening hours (the agent tells callers when you are open and never books a time when you are closed; you can add holidays), an email for every booking and every message a caller leaves, your own phone number (a caller who asks for the owner is put through to it; if you do not pick up, the agent takes a message), Cal.com so the agent books into your real calendar, and a WhatsApp confirmation (needs a Meta-approved template).
+4. **Review.** Check the summary and press **Set up my agent**. Nothing is created before this.
+
+## What happens when you press the button
+
+Ringent saves your Plivo account (and creates the Plivo application that sends calls to Ringent), adds the number (Plivo confirms you own it), creates or updates the booking agent for your business type (a caller who does not want a booking can leave a message instead), connects the number to the agent, and links the number to the Plivo application. Each step is reported on the page. If one fails, fix it and press **Try again**; steps that already worked are not repeated. Running it again for the same number updates the same agent, but it refuses to overwrite an agent you built by hand on that number.
+
+## Nothing more to do in Plivo
+
+The number is linked for you, so there is no step left in the Plivo console. Call the number to hear the agent.
+
+When it works, open **Open and test your agent** to try it in the browser, and watch your calls under **Agent Runs**.

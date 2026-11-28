@@ -1,0 +1,55 @@
+---
+title: "Create your account"
+description: "Sign up, answer two short steps about you and your business, and land on the right screen for what you do."
+---
+
+Sign-up has three steps. The first creates your account; the other two tell Ringent who you are so the app opens on the right screen.
+
+## Step 1: Account
+
+On the sign-up page enter your full name, email and a password of at least 8 characters, or choose **Google** or **GitHub** (when your administrator has turned those on, see [Sign in with Google and GitHub](/configurations/google-github-sign-in)).
+
+If someone invited you to their team, the invite link signs you into **their** workspace. You skip steps 2 and 3, because the company is already set up.
+
+## Step 2: About you and your company
+
+| Field | Required | Notes |
+|---|---|---|
+| Full name | Yes | Filled in from step 1 |
+| Company or business name | Yes | Shown to your administrator and used to fill Quick setup |
+| Mobile number | No | An Indian mobile (`98765 43210`) or an international number starting with `+`. It is stored in the `+91…` form. No OTP is sent |
+| Your role | No | Owner or founder, Manager, Developer, Other |
+| Company website | No | `www.example.com` is fine |
+| City, State | No | |
+
+## Step 3: What does your business do?
+
+**What brings you here?** Pick the one that fits. This is your *account type*:
+
+| Account type | For | You land on |
+|---|---|---|
+| **I run a business** | Shops, clinics, salons and similar. You give your phone number; Ringent sets up the agent and bills you for usage | **Quick setup** until your agent exists, then your **Overview** with the wallet |
+| **I build voice apps** | Developers using the workflow builder, API keys and their own providers | The workflow builder |
+| **Enterprise team** | Larger organizations that need teams, roles, audit log and security controls | The workflow builder |
+
+**What kind of business is it?** Required: Salon or spa, Clinic or doctor, Real estate, Restaurant, Gym or fitness, Coaching institute, Car or bike service, Shop or retail, Something else. A business's Quick setup starts with this type and your company name.
+
+Optional questions: how you will use calls (incoming, outgoing, both), calls per month (under 500, 500 to 5,000, over 5,000), team size and how you heard about us.
+
+Only your name, company name and business type are required. Everything else can be left blank and changed later in **Settings → Company profile**.
+
+<Note>
+A new **business** account receives a one-time trial credit when it finishes step 3. Your platform administrator sets the amount, which can be zero. See [Admin panel](/configurations/admin-panel).
+</Note>
+
+## Change it later
+
+- **Settings → Company profile** edits every answer above.
+- **Settings → Account type** switches between business, developer and enterprise. Switching only changes your start screen and menu; your agents, numbers and data are not touched. A business account's menu hides Campaigns, Models, Tools, Files and API keys; they are still reachable by their address, and come back if you switch type.
+- If a platform administrator locked the account type, the switch is disabled.
+
+Existing workspaces that were created before these steps existed are marked as complete, so nobody is asked again.
+
+## Signing back in
+
+If you close the browser after step 2, the next sign-in resumes at step 3. If the backend ever rejects your session (for example after a password reset or **Sign out everywhere**) the app signs you out and shows the sign-in page.

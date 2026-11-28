@@ -1,0 +1,41 @@
+---
+title: "WhatsApp Follow-up"
+description: "Send the customer a WhatsApp message after the call"
+---
+
+## Overview
+
+The **WhatsApp Follow-up** node sends an approved WhatsApp Business template to the customer after a phone call — a booking confirmation, a payment link, a summary of what was agreed. It uses Meta's WhatsApp Cloud API with your own WhatsApp Business account.
+
+Messages only go to the number on a phone call (the number you dialled, or the number that called in). Website-widget and chat sessions never trigger a message.
+
+## Prerequisites
+
+- A WhatsApp Business account in [Meta Business Suite](https://business.facebook.com) with a registered phone number
+- An approved **message template** (WhatsApp only allows templates for business-initiated messages)
+- A permanent access token from a system user with `whatsapp_business_messaging`
+
+## Setup
+
+1. Open your agent, click **+** and add **WhatsApp Follow-up** from the Integrations group.
+2. Fill in:
+   - **Phone number ID** — from WhatsApp Manager > API setup (not the phone number itself).
+   - **Access token** — the system user's permanent token.
+   - **Template name** and **Template language** exactly as approved, e.g. `booking_confirmation` and `hi`.
+3. Under **Body variables**, write one line per template variable, in order. Line 1 fills `{{1}}`, line 2 fills `{{2}}`, and so on:
+
+```text
+{{customer_name}}
+{{gathered_context.appointment_time}}
+```
+
+   Available values: `customer_name`, `customer_email`, `phone_number`, `disposition`, `summary`, `duration_seconds`, `recording_url`, `transcript_url`, `agent_name`, `call_time`, and any `{{gathered_context.<variable>}}` or `{{initial_context.<variable>}}`.
+
+4. Optionally limit when it sends with **Only connected calls** and **Only these outcomes** (e.g. `appointment_booked`).
+5. Save and publish the agent.
+
+You can add several WhatsApp Follow-up nodes — for example one template for bookings and another for callbacks, each with its own outcomes.
+
+## Troubleshooting
+
+The result is stored on the run under **Annotations** as `whatsapp_<node id>`: the WhatsApp message id, the reason it was skipped, or Meta's error (for example "Template name does not exist in the translation").

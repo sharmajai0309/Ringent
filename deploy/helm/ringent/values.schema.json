@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ringent Helm chart values",
+  "type": "object",
+  "properties": {
+    "database": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["internal", "external"]
+        }
+      },
+      "required": ["mode"]
+    },
+    "redis": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["internal", "external"]
+        }
+      },
+      "required": ["mode"]
+    },
+    "storage": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["internalMinio", "externalMinio", "s3"]
+        }
+      },
+      "required": ["mode"]
+    },
+    "exposure": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["gatewayApi", "ingress"]
+        }
+      },
+      "required": ["mode"]
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "telephonyWsTokenEnforce": { "type": "boolean", "const": true },
+        "telephonyWsTokenTtlSeconds": { "type": ["integer", "null"], "minimum": 30, "maximum": 3600 },
+        "providerHttp": {
+          "type": "object",
+          "properties": {
+            "connectTimeoutSeconds": { "type": ["number", "string", "null"], "minimum": 0.5, "maximum": 60, "pattern": "^[0-9]+([.][0-9]+)?$" },
+            "timeoutSeconds": { "type": ["number", "string", "null"], "minimum": 1, "maximum": 120, "pattern": "^[0-9]+([.][0-9]+)?$" },
+            "actionTimeoutSeconds": { "type": ["number", "string", "null"], "minimum": 1, "maximum": 120, "pattern": "^[0-9]+([.][0-9]+)?$" },
+            "poolLimit": { "type": ["integer", "null"], "minimum": 1, "maximum": 2000 },
+            "poolLimitPerHost": { "type": ["integer", "null"], "minimum": 1, "maximum": 2000 }
+          }
+        },
+        "dbPool": {
+          "type": "object",
+          "properties": {
+            "size": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+            "maxOverflow": { "type": ["integer", "null"], "minimum": 0, "maximum": 200 },
+            "timeoutSeconds": { "type": ["number", "string", "null"], "minimum": 1, "maximum": 120, "pattern": "^[0-9]+([.][0-9]+)?$" },
+            "recycleSeconds": {
+              "type": ["integer", "null"],
+              "anyOf": [{ "const": -1 }, { "minimum": 30, "maximum": 86400 }]
+            },
+            "warmConnections": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 }
+          }
+        },
+        "inboundIdempotency": {
+          "type": "object",
+          "properties": {
+            "claimLeaseSeconds": { "type": ["number", "string", "null"], "minimum": 5, "maximum": 600, "pattern": "^[0-9]+([.][0-9]+)?$" },
+            "duplicateWaitSeconds": { "type": ["number", "string", "null"], "minimum": 0, "maximum": 30, "pattern": "^[0-9]+([.][0-9]+)?$" }
+          }
+        }
+      }
+    },
+    "web": {
+      "type": "object",
+      "properties": {
+        "dbPool": {
+        "type": "object",
+        "properties": {
+          "size": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+          "maxOverflow": { "type": ["integer", "null"], "minimum": 0, "maximum": 200 }
+        }
+      },
+        "metrics": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    },
+    "workers": { "type": "object", "properties": { "dbPool": {
+        "type": "object",
+        "properties": {
+          "size": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+          "maxOverflow": { "type": ["integer", "null"], "minimum": 0, "maximum": 200 }
+        }
+      } } },
+    "ariManager": { "type": "object", "properties": { "dbPool": {
+        "type": "object",
+        "properties": {
+          "size": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+          "maxOverflow": { "type": ["integer", "null"], "minimum": 0, "maximum": 200 }
+        }
+      } } },
+    "campaignOrchestrator": { "type": "object", "properties": { "dbPool": {
+        "type": "object",
+        "properties": {
+          "size": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+          "maxOverflow": { "type": ["integer", "null"], "minimum": 0, "maximum": 200 }
+        }
+      } } }
+  },
+  "required": ["database", "redis", "storage", "exposure"]
+}

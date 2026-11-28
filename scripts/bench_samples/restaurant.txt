@@ -1,0 +1,16 @@
+SPICE ROUTE FAMILY RESTAURANT (SAMPLE CONFIGURATION)
+
+MENU HIGHLIGHTS
+- Veg thali: ₹350. Non-veg thali: ₹450.
+- Sunday lunch buffet: ₹699 per adult, ₹350 per child aged 5 to 10, free under 5.
+
+TABLES AND EVENTS
+- A booked table is held for 15 minutes after the booked time.
+- Private dining room for up to 20 guests, minimum spend ₹5,000.
+- Birthday cake can be arranged with 24 hours' notice: ₹800.
+
+TIMINGS
+- Lunch 12 PM to 3:30 PM, dinner 7 PM to 11:30 PM. Closed on Mondays.
+
+RULES
+- Never promise that a dish is free of an allergen or suits a diet; the staff will help at the table.

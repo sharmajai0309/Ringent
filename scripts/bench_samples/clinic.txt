@@ -1,0 +1,16 @@
+CARE PLUS CLINIC (SAMPLE CONFIGURATION)
+
+DOCTORS AND TIMINGS
+- Dr. Anil Sharma, general physician: Monday to Friday, 10 AM to 2 PM. Consultation ₹500.
+- Dr. Ritu Mehta, paediatrician (children): Saturday, 4 PM to 8 PM. Consultation ₹700.
+- A follow-up visit within 7 days of a consultation costs ₹200.
+
+TESTS
+- Full body blood test package: ₹1,200.
+- Home sample collection: ₹150 extra.
+- Senior citizens (60 and above): 10% off blood tests only, not on consultations.
+
+POLICIES
+- No cashless insurance; a bill is given for claims.
+- Bring old prescriptions and reports to the visit.
+- The receptionist never gives medical advice and never says whether a problem is serious.

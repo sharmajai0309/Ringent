@@ -1,0 +1,123 @@
+---
+title: "Production Checklist"
+description: "What to change before Ringent takes real customer calls and payments."
+---
+
+The defaults are tuned for a laptop. Go through this list before you point real
+phone numbers or live Razorpay keys at a server.
+
+## 1. HTTPS and public URLs
+
+- [ ] Serve the app on your own domain with a valid certificate — follow
+      [Custom Domain](/deployment/custom-domain). Telephony providers and
+      Razorpay webhooks will not call plain `http://`.
+- [ ] Set `BACKEND_API_ENDPOINT` and `UI_APP_URL` to the `https://` URLs.
+      When `BACKEND_API_ENDPOINT` is a public domain the Cloudflare tunnel is
+      never used, so remove the `cloudflared` service.
+- [ ] Set `MINIO_PUBLIC_ENDPOINT` to an `https://` URL browsers can reach (or use
+      S3 with `ENABLE_AWS_S3=true`), otherwise recordings won't play.
+- [ ] Set up certificate renewal (see *Set Up Certificate Renewal* in the custom
+      domain guide).
+
+## 2. Secrets
+
+Every value below has a development default. Replace each one with a long random
+value (`openssl rand -hex 32`) and keep them out of git.
+
+| Variable | Why |
+| --- | --- |
+| `OSS_JWT_SECRET` | Signs login sessions. Anyone who knows it can log in as any user. |
+| `POSTGRES_PASSWORD` | Set **before the first start** — it is baked into the volume on first init. |
+| `REDIS_PASSWORD` | Redis holds queues and cached call state. |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Object storage for recordings and documents. |
+| `TURN_SECRET` | Mints TURN credentials for WebRTC. |
+| `RINGENT_DEVOPS_SECRET` | Protects `/health/active-calls` and metrics. |
+| `TELEPHONY_WS_TOKEN_SECRET` | Required. Signs the media WebSocket URL carriers dial back (random, at least 32 characters). The API will not start without it in production, and `TELEPHONY_WS_TOKEN_ENFORCE` must stay `true` (its default). |
+
+## 3. Network exposure
+
+- [ ] Only ports **80/443** (nginx) and the TURN ports (**3478**, **5349**,
+      **49152-49200/udp**) should be open to the internet. Block everything else with the
+      cloud firewall or `ufw`.
+- [ ] Postgres (5432) and Redis (6379) are bound to `127.0.0.1` in
+      `docker-compose.yaml`; keep it that way. The API (8000) and UI (3010)
+      ports are published for debugging — firewall them so traffic goes through
+      nginx.
+- [ ] Set `ENVIRONMENT=production` and `LOG_LEVEL=INFO`.
+- [ ] Decide on signup: `ENABLE_SIGNUP=false` for invite-only.
+- [ ] Set `DEPLOYMENT_MODE=saas` and `CORS_ALLOWED_ORIGINS=https://<your-domain>`
+      once other businesses use your install. In the default `oss` mode a
+      customer can point a model's `base_url` at `localhost` or a private IP and
+      make your server call its own internal services; `saas` mode only allows
+      public addresses. The API refuses to start in `saas` mode without an
+      explicit CORS list (no `*`).
+
+## 4. TURN for WebRTC
+
+Browser test calls and the embed widget need TURN when callers sit behind
+mobile or corporate NAT.
+
+- [ ] `ENABLE_COTURN=true`, `TURN_HOST` = the server's public IP or domain.
+- [ ] Open 3478 and 5349 (udp + tcp) and the relay range 49152-49200/udp.
+- [ ] Test a web call from mobile data, not just office Wi-Fi. If it only
+      works on Wi-Fi, try `FORCE_TURN_RELAY=true` to confirm TURN itself works.
+
+## 5. Billing and Razorpay
+
+- [ ] Switch to **live** keys: `RAZORPAY_KEY_ID` (`rzp_live_…`),
+      `RAZORPAY_KEY_SECRET`. Complete Razorpay KYC first.
+- [ ] Create the webhook in the live dashboard:
+      `https://<your-domain>/api/v1/billing/razorpay/webhook`, events
+      `payment.captured` and `order.paid`, and set `RAZORPAY_WEBHOOK_SECRET`.
+      Test and live mode have separate webhooks.
+- [ ] `BILLING_ENABLED=true`, then review `BILLING_PRICE_PER_MINUTE_MINOR`,
+      `BILLING_MIN_BALANCE_MINOR`, `BILLING_SIGNUP_CREDIT_MINOR` and
+      `BILLING_MIN_TOPUP_MINOR` (all in paise). Your per-minute price must cover
+      the LLM, STT, TTS and carrier cost of a minute.
+- [ ] Make one real ₹ top-up and one short call; check the ledger on the
+      **Billing** page shows the credit and the call charge.
+
+See [Billing and Razorpay](/configurations/billing) for how charging works.
+
+## 6. Backups
+
+Postgres holds organizations, agents, call logs and the billing ledger — losing
+it means losing customers' money records.
+
+- [ ] Nightly database dump, copied off the server:
+
+```bash
+docker compose exec -T postgres pg_dump -U postgres postgres \
+  | gzip > "ringent-$(date +%F).sql.gz"
+```
+
+- [ ] Back up object storage (recordings, knowledge-base files), e.g. with
+      `mc mirror` to another bucket, or use S3 with versioning.
+- [ ] Keep a copy of the production `.env` in a password manager.
+- [ ] **Restore once** into a scratch server to prove the backups work.
+
+## 7. Operations
+
+- [ ] Containers use `restart: unless-stopped`; make sure Docker starts on boot.
+- [ ] Set `SENTRY_DSN` (or watch logs) so call failures reach you.
+- [ ] For more concurrent calls, run multiple API workers — see
+      [Scaling](/deployment/scaling).
+- [ ] Follow [Updating](/deployment/update) for new releases. Restarting the API
+      cuts live calls, so update outside calling hours — or, on a multi-worker
+      VM install, use `scripts/rolling_update.sh`, which drains active calls
+      first.
+- [ ] Rotate provider API keys (Groq, Sarvam, Deepgram, carriers) that were used
+      during development.
+- [ ] Before adding API or ARQ workers, work out the database connection total and
+      compare it with PostgreSQL's `max_connections` — see
+      [Scaling](/deployment/scaling#database-connections).
+- [ ] If you turn metrics on (`ENABLE_PROMETHEUS_METRICS=true`), set a long random
+      `RINGENT_DEVOPS_SECRET` and scrape each worker from inside your network; see
+      [Metrics and latency](/developer/observability).
+- [ ] If you use your own proxy, keep credentials out of its error log. The shipped nginx
+      configs log errors for the token-bearing routes at `crit` only, because nginx prints
+      the raw request line there and that cannot be masked. Carrier-side logs (Twilio,
+      Telnyx) can still show the URLs they were given.
+- [ ] A carrier has not yet been tested against this build in your environment. Place
+      one real inbound and one outbound call, and let the carrier retry an answer
+      webhook once, before sending customers to it.

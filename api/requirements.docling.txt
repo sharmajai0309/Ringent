@@ -1,0 +1,9 @@
+# Knowledge-base document processing (api/services/document_processing).
+# Kept separate from requirements.txt because it pulls torch: the CPU-only
+# wheels below keep images ~2GB smaller than the default CUDA build.
+# Install with: uv pip install --index-strategy unsafe-best-match -r api/requirements.docling.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1+cpu
+torchvision==0.29.1+cpu
+docling==2.142.1
+tiktoken==0.14.0

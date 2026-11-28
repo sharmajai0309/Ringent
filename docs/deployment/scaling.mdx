@@ -1,0 +1,180 @@
+---
+title: "Scaling"
+description: "Run multiple FastAPI worker processes behind nginx for higher throughput"
+---
+
+By default, the Ringent API container runs a single uvicorn worker. For production traffic — especially with many concurrent voice calls (long-lived WebSockets) — you'll want multiple workers. Ringent ships with built-in support for this: nginx load-balances across N independent uvicorn processes using a `least_conn` strategy.
+
+This page covers how the multi-worker setup works, how to choose a worker count at install time, and how to change it on a running stack.
+
+<Warning>
+Multi-worker support requires **Ringent v1.29.0 or newer**. Earlier releases used `uvicorn --workers` and a different remote deployment layout. If your stack is older, [update first](/deployment/update) and then come back to this page.
+</Warning>
+
+## How it works
+
+The API container starts `FASTAPI_WORKERS` separate uvicorn processes, each bound to its own port (`8000`, `8001`, `8002`, …). nginx exposes a single upstream `ringent_api` that includes all worker ports and routes new requests to whichever worker currently has the **fewest active connections**.
+
+```
+                       ┌───────────────────────────────────┐
+                       │ api container                     │
+                       │  uvicorn worker 0  → :8000        │
+ browser ──► nginx ──► │  uvicorn worker 1  → :8001        │
+   (443)    (least_conn)  uvicorn worker 2  → :8002        │
+                       │  uvicorn worker 3  → :8003        │
+                       └───────────────────────────────────┘
+```
+
+<Note>
+This is intentionally **not** `uvicorn --workers N` (the built-in pre-fork mode). With pre-fork, the Linux kernel distributes new TCP connections across workers via `accept()` — fine for short HTTP requests, but long-lived WebSockets stick to whichever worker first accepted them. A handful of unlucky workers end up handling most of the streaming traffic while the others idle. Routing at the nginx layer with `least_conn` knows the actual per-worker connection count and distributes WebSockets evenly.
+</Note>
+
+The `ari_manager` and `campaign_orchestrator` processes inside the API container stay as **singletons** regardless of `FASTAPI_WORKERS` — they coordinate global state (Asterisk channels, campaign scheduling) and should not be duplicated. ARQ background workers are controlled separately via `ARQ_WORKERS`.
+
+## Choosing a worker count
+
+A safe starting point is **one worker per available vCPU**, capped at 8 unless you've profiled your workload. The [Remote Server Deployment prerequisites](/deployment/docker#prerequisites) ask for a minimum of 4 vCPUs, so:
+
+| vCPUs | Suggested `FASTAPI_WORKERS` |
+|-------|-----------------------------|
+| 4     | 4                            |
+| 8     | 6–8                          |
+| 16+   | profile first                |
+
+Each worker holds its own Python process and memory — budget roughly **300–500 MB RAM per worker** in addition to the postgres/redis/minio overhead. If you're near the 8 GB RAM minimum and see OOMs, drop the worker count before adding more.
+
+## Setting the worker count at install time
+
+`setup_remote.sh` prompts for the worker count alongside the other configuration:
+
+```
+Number of FastAPI workers (uvicorn processes nginx will load-balance):
+[4]:
+```
+
+Press Enter for the default (`4`) or enter a different positive integer. Non-interactive callers (cloud-init, CI, Terraform) can set the value via environment variable instead:
+
+```bash
+sudo SERVER_IP=... TURN_SECRET=... FASTAPI_WORKERS=8 ./setup_remote.sh
+```
+
+The script stores the value in **`.env`** (`FASTAPI_WORKERS=N`). The supported startup path (`./remote_up.sh`) preflights the `ringent-init` render from that value before every remote start, so nginx and the API worker count stay aligned.
+
+## Changing the worker count on a running stack
+
+Once Ringent is running, increasing or decreasing the worker count is a one-file edit plus a restart. Change `.env`, then start through `./remote_up.sh` so `ringent-init` regenerates nginx runtime config before Docker starts the stack.
+
+### Steps
+
+All commands run from your `ringent/` directory (the one with `docker-compose.yaml`).
+
+**1. Edit `.env`** and change the `FASTAPI_WORKERS` line:
+
+```bash
+# Before
+FASTAPI_WORKERS=4
+
+# After
+FASTAPI_WORKERS=8
+```
+
+**2. Recreate the stack through the validated wrapper.** The simplest path — brief downtime, no surprises:
+
+```bash
+./remote_up.sh
+```
+
+If you want to avoid downtime and your stack is healthy, you can recreate only the `api` and `nginx` containers:
+
+```bash
+./remote_up.sh -- api nginx
+```
+
+`remote_up.sh` validates `.env`, runs the same `ringent-init` render that Compose will use at startup, runs `docker compose config -q`, and then starts the requested services.
+
+**3. Verify.** Confirm the right number of uvicorn processes are running. The API image is slim and doesn't include `ps`, so use Docker's host-side view instead:
+
+```bash
+sudo docker compose --profile remote top api | grep uvicorn
+```
+
+You should see one line per worker. To confirm the bound ports, check the startup logs — each worker logs an `Uvicorn running on http://0.0.0.0:800X` line on boot:
+
+```bash
+sudo docker compose --profile remote logs api | grep "Uvicorn running"
+```
+
+Then hit the API through nginx to confirm requests still flow:
+
+```bash
+curl -k https://YOUR_SERVER_IP/api/v1/health
+```
+
+### Why not just re-run `setup_remote.sh`?
+
+`setup_remote.sh` refuses to overwrite an existing install by design — re-running it would regenerate `OSS_JWT_SECRET` (logging everyone out), reset the TURN shared secret (breaking WebRTC auth on connected clients), and regenerate SSL certificates. The two-file edit above is the supported way to change worker count after install.
+
+If you genuinely want a clean reinstall, see the `RINGENT_FORCE_OVERWRITE=1` escape hatch documented in the script.
+
+## What this does not scale
+
+Multi-worker mode scales the HTTP/WebSocket API surface. It does **not** scale:
+
+- **ARQ background workers** — controlled by `ARQ_WORKERS` (defaults to 1). Increase this in the API container's environment if your background job queue backs up.
+- **`ari_manager` / `campaign_orchestrator`** — singletons by design; they don't benefit from extra processes.
+- **Postgres, Redis, MinIO** — each runs as a single container in the stack. For production-scale Postgres you'd run a managed service and point `DATABASE_URL` at it; the same applies to Redis and S3-compatible storage.
+
+For multi-machine horizontal scaling (separate API containers across hosts), see the [Custom Domain](/deployment/custom-domain) guide for the load-balancer-in-front-of-multiple-hosts pattern — it's the same idea as the in-container `least_conn` upstream, just one layer higher.
+
+## Database connections
+
+Every process has its own database pool, and PostgreSQL only has so many connections to give out. Before you raise `FASTAPI_WORKERS`, work out what the install can ask for at most:
+
+```
+(api workers + arq workers + 1 ARI manager + 1 campaign orchestrator)
+        x (DB_POOL_SIZE + DB_MAX_OVERFLOW)   <  max_connections - reserved
+```
+
+With the defaults (`DB_POOL_SIZE=5`, `DB_MAX_OVERFLOW=10`, so 15 per process), and `ARQ_WORKERS` equal to `FASTAPI_WORKERS`:
+
+| `FASTAPI_WORKERS` | Processes | Most connections | Fits PostgreSQL's default 100 (97 usable)? |
+|---|---|---|---|
+| 1 | 4 | 60 | yes |
+| 2 | 6 | 90 | yes, with little room |
+| 3 | 8 | 120 | **no** |
+
+Pools open connections only when needed, so day-to-day use is far below the maximum, but a busy moment is exactly when the maximum is reached. Other clients (migrations, a `psql` session, a second Ringent container, a backup job) use the same budget. Either keep the total under the limit, lower `DB_MAX_OVERFLOW`, or raise PostgreSQL's `max_connections` (and give it the memory that needs).
+
+| Variable | Default | Description |
+|---|---|---|
+| `DB_POOL_SIZE` | `5` | Connections each process keeps. 1 to 100 |
+| `DB_MAX_OVERFLOW` | `10` | Extra connections a process may open under load. 0 to 200 |
+| `DB_POOL_TIMEOUT_SECONDS` | `30` | How long a request waits for a free connection before it fails. 1 to 120 |
+| `DB_POOL_RECYCLE_SECONDS` | `-1` | Replace connections older than this. `-1` never; otherwise 30 to 86400 |
+| `DB_POOL_WARM_CONNECTIONS` | `0` | Connections the API opens at start so early calls do not each open one. Not more than `DB_POOL_SIZE` |
+
+These apply to every process that reads the same environment; there is no per-process setting. Invalid values stop the process at start. Each process logs one line at start (`database pool: size=… max_overflow=…`), and never the connection URL.
+
+On Kubernetes the same arithmetic uses pod counts. At 15 per pod the Helm example values reach 75 to 105 connections at their steady replica counts, and 150 to 240 if autoscaling grows to its maximum (worked out in the chart README). Each is above a default PostgreSQL's 97 usable connections at the top end, so the database's real limit must be confirmed first.
+
+The defaults are SQLAlchemy's own and were not changed: nothing measured so far says a bigger pool would help. Watch `ringent_db_pool_wait`, `ringent_db_connection_hold` and `ringent_db_pool_events_total{event="checkout_timeout"}` (see [Metrics and latency](/developer/observability)) on real traffic before changing them. A pool that is full while the database itself is slow needs the queries fixed, not more connections.
+
+### Which process reads which setting
+
+Each process reads the whole environment it is started with, and uses only what applies to it:
+
+| Setting | API (web) | ARQ worker | ARI manager | Campaign orchestrator | Migration job |
+|---|---|---|---|---|---|
+| `DATABASE_URL`, `REDIS_URL` | yes | yes | yes | yes | `DATABASE_URL` |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT_SECONDS`, `DB_POOL_RECYCLE_SECONDS` | yes | yes | yes | yes | no (own connection) |
+| `DB_POOL_WARM_CONNECTIONS` | yes | ignored | ignored | ignored | no |
+| `PROVIDER_HTTP_*` | yes | yes | yes | yes | no |
+| `INBOUND_CLAIM_LEASE_SECONDS`, `INBOUND_DUPLICATE_WAIT_SECONDS` | yes | no | no | no | no |
+| `TELEPHONY_WS_TOKEN_SECRET`, `_ENFORCE`, `_TTL_SECONDS` | verifies and mints | mints (campaign calls) | mints | not used (it queues jobs for the ARQ workers) | no |
+| `ENABLE_PROMETHEUS_METRICS`, `RINGENT_DEVOPS_SECRET` | serves `/metrics` | no | no | no | no |
+
+In Docker Compose all of these run inside the one `api` container, so they share one environment and one set of pool values. In Helm each is its own Deployment: the ConfigMap and Secret reach every backend pod, and `web.dbPool`, `workers.dbPool`, `ariManager.dbPool` and `campaignOrchestrator.dbPool` override the pool for one component. The Helm chart passes the whole Secret to every backend pod and to the migration job; narrowing that was not done and not tested.
+
+### Migrations and rolling updates
+
+Every deployment model runs `alembic upgrade head` before the new application serves: the Docker image's start script, `scripts/rolling_update.sh` (before it starts new workers) and the Helm migration hook (post-install and pre-upgrade). The `inbound_call_claims` migration only adds a table, so an older version still running during an update ignores it. Going back to the previous version after the upgrade leaves the table in place unused; running `alembic downgrade` drops it and with it the protection against repeated inbound webhooks. Zero-downtime behaviour of the update itself has not been tested against a real database with live calls.

@@ -1,0 +1,86 @@
+name: Regenerate code
+
+# Runs scripts/generate_sdk.sh (SDKs + OpenAPI spec) and scripts/format.sh,
+# regenerates the UI API client from the spec, then uploads the resulting changes as a patch
+# (regenerated.patch) to apply locally. Use it after changing API routes when
+# the backend can't run on your machine.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out the pipecat submodule
+        env:
+          SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$SUBMODULES_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            submodule update --init --recursive --depth 1
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Create Python virtual environment
+        run: |
+          python -m venv .venv
+          echo "${{ github.workspace }}/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install api and pipecat dependencies
+        run: ./scripts/setup_requirements.sh --dev
+
+      - name: Install ui dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Regenerate SDKs and the OpenAPI spec
+        env:
+          DATABASE_URL: postgresql+asyncpg://dummy:dummy@localhost/dummy
+          REDIS_URL: redis://localhost:6379/0
+          ENABLE_AWS_S3: "false"
+          MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+          DEPLOYMENT_MODE: oss
+        run: ./scripts/generate_sdk.sh
+
+      - name: Regenerate the UI client
+        run: |
+          mkdir -p /tmp/spec/api/v1
+          cp docs/api-reference/openapi.json /tmp/spec/api/v1/openapi.json
+          python -m http.server 8765 --directory /tmp/spec >/dev/null 2>&1 &
+          sleep 2
+          cd ui && BACKEND_URL=http://127.0.0.1:8765 npm run generate-client
+
+      - name: Run scripts/format.sh
+        run: ./scripts/format.sh
+
+      - name: Collect changes
+        run: |
+          git add -A -- api ui docs sdk
+          git diff --cached --binary > regenerated.patch
+          git diff --cached --stat
+
+      - name: Upload patch
+        uses: actions/upload-artifact@v7
+        with:
+          name: regenerated
+          path: regenerated.patch

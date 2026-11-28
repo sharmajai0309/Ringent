@@ -1,0 +1,13 @@
+ACE PEST CONTROL (SAMPLE CONFIGURATION)
+
+SERVICES AND PRICES
+- General pest control (cockroaches, ants): 1BHK ₹1,200, 2BHK ₹1,600, 3BHK ₹2,000.
+- Termite treatment: ₹4 per square foot, minimum ₹3,000.
+- Annual plan: three general visits in a year at 10% off the total of the three visits.
+
+INSTRUCTIONS
+- Keep the house closed for 2 hours after a treatment.
+- Service days Monday to Saturday, 9 AM to 6 PM.
+
+RULES
+- Never say the chemicals are completely safe; the technician explains the precautions.

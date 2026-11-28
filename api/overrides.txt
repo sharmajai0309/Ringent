@@ -1,0 +1,5 @@
+# pipecat-ai (all releases up to 1.13.0) caps Pillow<13, but Pillow 12.3.x has 24 known
+# CVEs fixed only in 13.0.0. Pillow 13 passes the full API suite and the pipecat image
+# tests, so the cap is overridden when pipecat is installed. Drop this file once
+# pipecat allows Pillow 13 itself.
+pillow>=13.0.0

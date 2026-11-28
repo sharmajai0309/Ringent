@@ -1,0 +1,42 @@
+---
+title: "Calendar Booking"
+description: "Let your agent check free slots and book appointments during the call"
+---
+
+## Overview
+
+The **Calendar Booking** tool lets your agent book appointments while it talks to the caller. It uses [Cal.com](https://cal.com), which connects to your Google or Outlook calendar, so bookings show up where you already work.
+
+One Calendar Booking tool gives the agent two functions:
+
+- `<tool name>_check_availability` — finds free slots for a day or a few days
+- `<tool name>_book` — books a slot the caller has confirmed
+
+## Prerequisites
+
+- A Cal.com account with an **event type** for the appointment (for example "30 min consultation"), connected to your calendar
+- A Cal.com API key (Cal.com > Settings > Developer > API keys)
+
+## Setup
+
+1. In Ringent, create a **Bearer Token** credential holding the Cal.com API key.
+2. Go to **Tools** > **Create Tool** and choose **Calendar Booking**.
+3. Fill in:
+   - **Tool name** — e.g. `Appointment`. The function names are built from it.
+   - **What is booked** — e.g. "a 30 minute dental check-up". The agent uses it to talk about the booking.
+   - **Cal.com API key** — the credential from step 1.
+   - **Event type ID** — the number in the event type's URL in Cal.com.
+   - **Timezone** — the timezone the agent speaks slot times in (default `Asia/Kolkata`).
+   - **Fallback email** (optional) — Cal.com needs an attendee email. If set, callers who don't share one are booked under this address; otherwise the agent asks for their email.
+4. Add the tool to the agent nodes that should book, and tell the agent when to use it in the prompt, for example:
+
+```text
+When the caller wants an appointment, check availability first, offer two or
+three free times, and book only after they confirm a time and give their name.
+```
+
+On phone calls, the caller's number is added to the booking automatically.
+
+## Troubleshooting
+
+If a booking fails, the agent receives Cal.com's reason (for example the slot was just taken) and can offer another time. Check that the event type ID belongs to the account the API key is for.

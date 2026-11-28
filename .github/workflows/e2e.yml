@@ -1,0 +1,169 @@
+name: E2E
+
+# End-to-end test of accounts (verification, password reset, team invites),
+# calling compliance (calling hours, do-not-call), the Calendar Booking tool
+# over a live WebRTC call, and the CRM Sync / WhatsApp Follow-up post-call
+# integrations. Runs the API and UI from source against mocked providers and
+# drives the UI with Playwright; screenshots are uploaded as an artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      ENVIRONMENT: local
+      LOG_LEVEL: INFO
+      DEPLOYMENT_MODE: oss
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/postgres
+      REDIS_URL: redis://localhost:6379/0
+      ENABLE_AWS_S3: "false"
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: voice-audio
+      MINIO_SECURE: "false"
+      OSS_JWT_SECRET: e2e-jwt-secret
+      BACKEND_API_ENDPOINT: http://localhost:8000
+      UI_APP_URL: http://localhost:3010
+      CORS_ALLOWED_ORIGINS: http://localhost:3010
+      BILLING_ENABLED: "false"
+      ENABLE_COTURN: "false"
+      EMAIL_PROVIDER: log
+      REQUIRE_EMAIL_VERIFICATION: "true"
+      CALCOM_API_URL: http://127.0.0.1:9100/cal/v2
+      HUBSPOT_API_URL: http://127.0.0.1:9100/hubspot
+      WHATSAPP_GRAPH_URL: http://127.0.0.1:9100/whatsapp
+      PYTHONPATH: ${{ github.workspace }}
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out the pipecat submodule
+        env:
+          SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$SUBMODULES_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            submodule update --init --recursive --depth 1
+
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            ghcr.io/eryon-ai/minio:2026.09.22 server /data
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install API dependencies
+        run: |
+          python -m venv .venv
+          echo "${{ github.workspace }}/.venv/bin" >> "$GITHUB_PATH"
+          source .venv/bin/activate
+          ./scripts/setup_requirements.sh --dev
+          pip install -r loadtest/requirements.txt playwright==1.55.0
+          python -m playwright install --with-deps chromium
+
+      - name: Build the UI
+        working-directory: ui
+        env:
+          BACKEND_URL: http://localhost:8000
+          NEXT_PUBLIC_BACKEND_URL: http://localhost:8000
+          NEXT_TELEMETRY_DISABLED: "1"
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          npm ci
+          npm run build
+
+      - name: Migrate the database
+        run: alembic -c api/alembic.ini upgrade head
+
+      - name: Start mock services, API and UI
+        run: |
+          nohup uvicorn mock_services:app --app-dir e2e --host 127.0.0.1 --port 9100 > mock.log 2>&1 &
+          nohup uvicorn api.app:app --host 0.0.0.0 --port 8000 > api.log 2>&1 &
+          (cd ui && BACKEND_URL=http://localhost:8000 nohup npm start -- -p 3010 > ../ui.log 2>&1 &)
+          for i in $(seq 1 90); do
+            if curl -fs http://localhost:8000/api/v1/health >/dev/null \
+              && curl -fs http://127.0.0.1:9100/health >/dev/null \
+              && curl -fs -o /dev/null http://localhost:3010/auth/login; then
+              echo "ready after ${i}x2s"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::stack did not start"; tail -50 api.log; tail -50 ui.log; exit 1
+
+      - name: Record the caller's utterance
+        run: |
+          sudo apt-get install -y -qq espeak-ng >/dev/null
+          espeak-ng -v hi -s 140 -w loadtest/speech.wav \
+            "namaste, mujhe kal subah dentist ka appointment chahiye"
+
+      - name: Run the end-to-end test
+        env:
+          API_LOG: ${{ github.workspace }}/api.log
+          SHOTS_DIR: ${{ github.workspace }}/e2e-shots
+        run: python e2e/run_e2e.py
+
+      - name: Summary
+        if: always()
+        run: |
+          [ -f e2e-shots/summary.md ] && cat e2e-shots/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: |
+            e2e-shots/
+            api.log
+            ui.log
+            mock.log
+          if-no-files-found: ignore

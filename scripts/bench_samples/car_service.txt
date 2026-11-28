@@ -1,0 +1,14 @@
+SPEEDY AUTO CARE (SAMPLE CONFIGURATION)
+
+GENERAL SERVICE (labour, engine oil and filter)
+- Hatchback: ₹3,499. Sedan: ₹4,499. SUV: ₹5,999.
+- Two-wheeler service: ₹899.
+- Pick-up and drop: ₹300.
+- Car wash: ₹499, free with a general service on weekdays.
+
+TIMING
+- A general service takes about 6 hours. Same-day delivery if the car is dropped before 11 AM.
+- Open Monday to Saturday, 9 AM to 7 PM.
+
+REPAIRS
+- Brakes, clutch, suspension and AC repairs are quoted only after an inspection at the workshop.

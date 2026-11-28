@@ -1,0 +1,148 @@
+name: Load test
+
+# Measures Ringent's own cost per concurrent call on one API worker: the
+# published API image, mocked AI providers, and simulated website-widget calls
+# over WebRTC. See loadtest/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_image:
+        description: "API image to test (empty: :latest, else the newest commit with an image)"
+        required: false
+        default: ""
+        type: string
+      stages:
+        description: "Concurrent calls per stage, comma-separated"
+        required: false
+        default: "1,5,10,20"
+        type: string
+      call_seconds:
+        description: "Length of each call in seconds"
+        required: false
+        default: "60"
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: load-test
+  cancel-in-progress: false
+
+jobs:
+  load-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pick the API image
+        env:
+          REQUESTED: ${{ inputs.api_image }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ringent-api"
+          if [ -n "$REQUESTED" ]; then
+            candidates="$REQUESTED"
+          else
+            candidates="$repo:latest $(git log -50 --format=%h --abbrev=8 | sed "s|^|$repo:|")"
+          fi
+          for image in $candidates; do
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "Testing $image"
+              echo "API_IMAGE=$image" >> "$GITHUB_ENV"
+              echo "API image: \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::no API image found (tried: $candidates)"
+          exit 1
+
+      - name: Start the stack
+        working-directory: loadtest
+        run: docker compose up -d
+
+      - name: Wait for the API and the mock AI server
+        run: |
+          for i in $(seq 1 120); do
+            if curl -fs http://localhost:8000/api/v1/health >/dev/null \
+              && curl -fs http://127.0.0.1:9100/v1/models >/dev/null; then
+              echo "ready after ${i}x5s"; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::stack did not become ready"
+          exit 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install load generator
+        run: pip install -r loadtest/requirements.txt
+
+      - name: Record the caller's utterance
+        run: |
+          sudo apt-get install -y -qq espeak-ng >/dev/null
+          espeak-ng -v hi -s 140 -w loadtest/speech.wav \
+            "namaste, kal raat aath baje chaar logon ke liye table chahiye"
+
+      - name: Seed an organization, agent and widget token
+        working-directory: loadtest
+        run: python seed.py --api http://localhost:8000 --mock http://127.0.0.1:9100/v1 --out seed.json
+
+      - name: Run the load test
+        working-directory: loadtest
+        run: |
+          python run.py \
+            --api http://localhost:8000 \
+            --seed seed.json \
+            --speech speech.wav \
+            --stages "${{ inputs.stages }}" \
+            --call-seconds "${{ inputs.call_seconds }}" \
+            --container ringent-loadtest-api-1 \
+            --devops-secret loadtest-devops-secret \
+            --out results.json
+
+      - name: Report
+        if: always()
+        working-directory: loadtest
+        run: |
+          if [ -f results.json ]; then
+            python report.py results.json --out report.md
+            cat report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Runner: $(nproc) CPUs, $(free -m | awk '/Mem:/ {print $2}') MiB RAM" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect logs
+        if: always()
+        working-directory: loadtest
+        run: docker compose logs --no-color api > api.log 2>&1 || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-test-results
+          path: |
+            loadtest/results.json
+            loadtest/report.md
+            loadtest/api.log
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always()
+        working-directory: loadtest
+        run: docker compose down -v

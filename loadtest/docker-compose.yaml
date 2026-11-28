@@ -1,0 +1,84 @@
+# Self-contained stack for the load test: the published API image, its
+# datastores and the mock AI server. The API and the mock use the host network
+# so WebRTC from the load generator connects over localhost without NAT.
+name: ringent-loadtest
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "redissecret"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redissecret", "ping"]
+      interval: 3s
+      retries: 30
+
+  minio:
+    image: ghcr.io/eryon-ai/minio:2026.09.22
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
+      interval: 3s
+      retries: 30
+
+  mock-ai:
+    image: python:3.12-slim
+    network_mode: host
+    working_dir: /app
+    volumes:
+      - ./mock_ai.py:/app/mock_ai.py:ro
+    command:
+      - sh
+      - -c
+      - pip install -q fastapi==0.115.* uvicorn==0.32.* numpy && uvicorn mock_ai:app --host 127.0.0.1 --port 9100
+
+  api:
+    image: ${API_IMAGE:-ghcr.io/eryon-ai/ringent-api:latest}
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: local
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres
+      REDIS_URL: redis://:redissecret@127.0.0.1:6379
+      ENABLE_AWS_S3: "false"
+      MINIO_ENDPOINT: 127.0.0.1:9000
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: voice-audio
+      MINIO_SECURE: "false"
+      OSS_JWT_SECRET: loadtest-jwt-secret
+      BACKEND_API_ENDPOINT: http://localhost:8000
+      RINGENT_DEVOPS_SECRET: loadtest-devops-secret
+      DEFAULT_ORG_CONCURRENCY_LIMIT: "1000"
+      FASTAPI_WORKERS: "1"
+      BILLING_ENABLED: "false"
+      # Every simulated caller comes from one IP; per-IP abuse limits would
+      # stop the test, not measure it.
+      RATE_LIMITS_ENABLED: "false"

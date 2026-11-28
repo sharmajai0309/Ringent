@@ -1,0 +1,5 @@
+[project]
+name = "ringent-api"
+version = "0.1.0"
+description = "Backend API for Ringent voice AI platform"
+requires-python = ">=3.13,<3.14"

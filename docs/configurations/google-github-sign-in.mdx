@@ -1,0 +1,40 @@
+---
+title: "Sign in with Google and GitHub"
+description: "Turn on Continue with Google and Continue with GitHub on the sign-in and sign-up pages."
+---
+
+The sign-in and sign-up pages always show **Google** and **GitHub** buttons. They work once you register an OAuth app with each provider and give Ringent its credentials. Until then a click shows "not set up on this server yet".
+
+This applies to self-managed (`AUTH_PROVIDER=local`) installs. With Stack Auth the sign-in pages are Stack's own.
+
+## Before you start
+
+- A public address for the backend (`BACKEND_API_ENDPOINT`) and for the UI (`UI_APP_URL`). The provider sends the browser back to the backend, which then sends it on to the UI.
+- Both addresses should be HTTPS in production.
+
+## Google
+
+1. In Google Cloud Console create an **OAuth client ID** of type *Web application*.
+2. Add this **Authorized redirect URI**: `https://<your-backend>/api/v1/auth/oauth/google/callback`
+3. Set `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
+
+## GitHub
+
+1. In GitHub open **Settings → Developer settings → OAuth Apps → New OAuth App**.
+2. Set the **Authorization callback URL** to `https://<your-backend>/api/v1/auth/oauth/github/callback`
+3. Set `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET`.
+
+Restart the backend. A provider counts as on only when both its id and secret are set; `GET /api/v1/health` lists the active ones in `oauth_providers`.
+
+## How accounts are matched
+
+- Only an email the provider reports as **verified** is accepted (for GitHub, the primary verified email).
+- A new email creates an account (when sign-up is enabled) and sends the person through the [profile steps](/getting-started/create-your-account). The account type chosen on the sign-up page is kept. Sign-up with an invite link only accepts the invited email.
+- An existing email signs into that account.
+- If the existing account was created with a password but its email was never verified, the provider has just proven who owns the address, so Ringent verifies the email and **removes that password** and every old session. Anyone who pre-registered the address cannot get in. The owner can set a new password with **Forgot password**.
+- Two-factor authentication still applies.
+- Accounts made this way have no password until the person uses **Forgot password**.
+
+<Note>
+Each Google or GitHub sign-in is two requests to the backend, limited to 60 per hour per IP address.
+</Note>

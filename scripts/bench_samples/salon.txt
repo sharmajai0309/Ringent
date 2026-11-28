@@ -1,0 +1,22 @@
+GLOW STUDIO UNISEX SALON (SAMPLE CONFIGURATION)
+
+SERVICES AND PRICES
+- Women's haircut: ₹600. Men's haircut: ₹300.
+- Global hair colour: ₹2,500. Keratin treatment: ₹4,000.
+- Facial: ₹1,200.
+- Bridal makeup: ₹15,000, with an advance of ₹5,000 to hold the date.
+
+OFFERS
+- Women's haircut and facial taken together: ₹200 off the pair.
+- Monday to Friday before 1 PM: 10% off hair colour only. No other weekday offer.
+- Offers cannot be combined.
+
+STYLISTS
+- Neha: colour and keratin specialist, works Tuesday to Sunday.
+- Ravi: men's cuts and beard, works every day except Tuesday.
+
+RULES
+- Any hair colour needs a free patch test in the salon at least 48 hours before.
+- Cancel at least 4 hours before the appointment, otherwise a ₹200 late-cancel fee applies.
+- Open every day, 10 AM to 8 PM.
+- Do not advise on allergies, skin or scalp problems; the stylist checks in person.

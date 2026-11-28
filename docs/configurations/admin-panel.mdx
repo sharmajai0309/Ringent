@@ -1,0 +1,38 @@
+---
+title: "Admin panel"
+description: "What a platform administrator controls: company approval, account types, trial credit and impersonation."
+---
+
+The admin panel is for the platform operator, not for customers. It lives at `/superadmin` and is open only to superusers.
+
+## Who is the administrator
+
+On first start, when no superuser exists, Ringent creates one from `ADMIN_EMAIL` and `ADMIN_PASSWORD` (default `ringsaathi@gmail.com` and `ring@123`). **Change both in production.** The admin's own workspace skips the customer first-run steps.
+
+## Companies
+
+**Superadmin → Manage Companies** lists every company, newest first, with its owner, phone, business type and estimated monthly calls from sign-up.
+
+| Control | What it does |
+|---|---|
+| **Approve / Reject / Suspend / Restore** | With `REQUIRE_ORGANIZATION_APPROVAL=true` (the default in SaaS mode) a new company is *pending* and cannot use the API or place calls until approved. Suspending blocks every member until you restore it. The owners are emailed |
+| **Account type** | Set a company to business, developer or enterprise. This only changes its start screen and menu |
+| **Lock** | Stops the company from switching its own account type in Settings |
+
+Every change is written to the company's audit log.
+
+## New business trial credit
+
+The card **New business trial credit** sets, in rupees, the amount a new *business* account receives once, when it finishes the sign-up steps.
+
+- `0` means no trial credit (the default).
+- It applies only to accounts that finish the steps after you save; it never changes existing accounts.
+- Developer and enterprise accounts, and accounts that switch to business later, receive nothing.
+- Each company receives it at most once, even if the request is repeated.
+- The credit shows in the wallet as **Trial credit**.
+
+There is a separate environment setting, `BILLING_SIGNUP_CREDIT_MINOR`, that gives every new organization a welcome credit regardless of type. Use one or the other.
+
+## Impersonation
+
+The panel can open the app as another user, by email or provider id, in a new tab, to reproduce what a customer sees.

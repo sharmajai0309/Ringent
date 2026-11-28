@@ -1,0 +1,26 @@
+api/.env
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.test.example
+.git
+.github
+.claude
+**/.claude
+**/.next
+**/__pycache__
+**/*.pyc
+**/node_modules
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.venv
+evals/
+api/mcp_server/ts_validator/node_modules/
+sdk/
+venv
+# Not needed in any image: the API image copies ./api and ./docs wholesale, and
+# the MCP docs tools read only the .mdx/.md pages and docs.json.
+api/tests
+docs/images
+loadtest

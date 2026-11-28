@@ -1,0 +1,79 @@
+---
+title: "Metrics and latency"
+description: "What Ringent measures about calls, exactly where each timer starts and stops, and how to scrape it safely"
+---
+
+Metrics are **off by default**. They are kept in memory in each API worker and never leave the process unless Prometheus scrapes them. Turning them off costs nothing and changes nothing about how calls behave.
+
+## Turn them on
+
+1. Set `ENABLE_PROMETHEUS_METRICS=true` and a long random `RINGENT_DEVOPS_SECRET` (the same secret protects the ops health endpoints). Without the secret the endpoint answers `503`.
+2. Restart the API. Each worker serves `GET /api/v1/metrics` and requires the header `X-Ringent-Devops-Secret`. A wrong or missing secret gets `403`; disabled metrics get `404`.
+3. Point Prometheus at **every worker**. The repo ships a ready setup in `deploy/observability` (Prometheus reading the secret from a file, and a Grafana dashboard).
+4. Scrape the API **directly**, from inside the network. The shipped nginx configs (`deploy/local/gateway.conf` and the remote template) answer `404` for `/api/v1/metrics` so the public address never reaches it; if you use your own proxy, do the same. On Kubernetes, scrape every web pod (the Helm chart README has a `kubernetes_sd_configs` example; set `web.metrics.enabled` and `secrets.devopsSecret`). The chart's ingress still forwards `/api/v1/metrics` to the pods, protected only by the secret, and no `ServiceMonitor` is shipped because the endpoint needs a custom request header.
+
+<Warning>
+**One scrape target per worker.** Metrics are per process. With `FASTAPI_WORKERS=N` the workers listen on ports `8000`, `8001`, and so on, and Prometheus must list each port (`deploy/observability/prometheus/targets.docker.json` lists only `api:8000`). Scraping through the load balancer gives a different worker each time and wrong numbers. Counters restart from zero when a worker restarts, which `rate()` handles.
+</Warning>
+
+To turn metrics off again, set `ENABLE_PROMETHEUS_METRICS=false` and restart. Every recording call becomes a no-op and the endpoint returns `404`.
+
+Set `LOG_LEVEL=INFO` (the default) in production. `DEBUG` can include what callers and the agent said.
+
+## What is measured, and where each timer starts and stops
+
+Durations are in seconds. Timers that start and stop inside one worker use the monotonic clock.
+
+| Metric | Starts | Stops | Not included |
+|---|---|---|---|
+| `ringent_response_latency` (`kind=user_to_bot`) | The caller's real silence (when the VAD decided the turn was over, minus its `stop_secs`) | The output transport takes the bot's first audio chunk, just before it is written to the carrier socket | Carrier and network time to the caller's ear; this is **not** provider TTFB |
+| `ringent_ai_latency` (`service`, `model`, `kind`) | A service starts working | Its first byte (`ttfb`), first audio (`ttfa`) or first answer token (`ttfat`) | Anything between services |
+| `ringent_call_setup_latency` `stage=inbound_webhook` | The carrier's webhook reaches `/inbound/run` | The stream instructions are ready to send back (successful calls only) | The carrier's own time before and after |
+| `…` `stage=run_created_to_media_connected` | The run was created (stored time, **wall clock**, can differ between hosts) | The media socket won the run | For an outbound call this includes the time the phone rang |
+| `…` `stage=media_accepted_to_pipeline_ready` | The media socket handler starts | The pipeline and the carrier connection are both ready for the first response | |
+| `…` `stage=client_connected_to_greeting` | The carrier connection is up | The bot starts the greeting | |
+| `ringent_interruption_latency` | The VAD confirms the caller speaking while the bot is audibly talking | The output transport has stopped the bot's audio after an interruption | Only counted when the bot actually yields. The clear-audio message to the carrier is written right after; silence at the caller's ear is not measured |
+| `ringent_provider_http_duration` | Right before a provider REST request is sent | The response body has been read (or the request failed) | Requests made inside a provider's own SDK, and streaming sessions |
+| `ringent_db_pool_wait` | A caller asks the pool for a connection | It has one (queueing behind a full pool, or opening a new connection) | Time spent before asking |
+| `ringent_db_connection_hold` | A connection is checked out | It is returned | |
+| `ringent_db_query_duration` (`operation`) | A statement is sent | The database answers | Waiting for a connection; `operation` is only select, insert, update, delete or other |
+| `ringent_tool_duration` | A function call starts | Its result arrives | Tool names are not labels |
+
+The VAD's confirmation delay (`start_secs`, `stop_secs`) is part of what the system measures as "detected", so the true latency from the caller's lips is that much longer for interruptions.
+
+Counters:
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `ringent_call_events_total` | `event`, `provider`, `direction` | `inbound_received`, `run_created`, `stream_sent`, `media_connected`, `pipeline_ready` |
+| `ringent_call_rejections_total` | `stage`, `reason`, `provider` | Webhooks and media sockets turned away, with a fixed set of reasons |
+| `ringent_call_terminations_total` | `reason`, `outcome` | One per call, when it ends. `outcome` is `completed`, `failed` or `timed_out` |
+| `ringent_provider_http_requests_total` | `provider`, `policy`, `outcome` | Provider REST requests: `ok`, `http_4xx`, `rate_limited`, `http_5xx`, `connect_timeout`, `read_timeout`, `total_timeout`, `connect_error`, `client_error`, `cancelled`, `error` |
+| `ringent_provider_http_sessions_total` | none | Shared provider HTTP sessions created (one per event loop; it should stay at 1 per process) |
+| `ringent_db_pool_events_total` | `event` | `connect` (a new database connection was opened), `invalidate` (one was dropped as broken), `checkout_timeout` (a caller gave up waiting for a connection) |
+| `ringent_inbound_idempotency_total` | `outcome`, `provider` | Inbound webhook claims: `first`, `takeover`, `no_identity`, `claim_error`, `claim_lost`, `duplicate_replayed`, `duplicate_acknowledged`, `duplicate_processing`, `duplicate_rejected`, `duplicate_terminal`, `conflict` |
+| `ringent_provider_errors_total` | `service`, `category`, `conversation_type` | Errors reported by speech and language services, by category (`connectivity`, `rate_limit`, `authentication`, and so on) |
+
+Gauges: `ringent_provider_http_pool_connections` (`state` is `in_use` or `limit`, best effort), `ringent_active_calls`, `ringent_event_loop_lag_seconds` (`quantile` is `0.95` or `max`, over about the last minute) and `ringent_db_pool_connections` (`state` is `in_use`, `idle`, `open` or `limit`).
+
+### What is not measured (yet)
+
+- **Time at the caller's ear.** Every boundary above is on the server. Only a real phone call, with a recording, shows what the caller hears.
+- **Retries.** Provider REST requests are never retried automatically, so there is nothing to count. Speech and language services report a timeout as `category=connectivity` in `ringent_provider_errors_total`; their own retries are not counted.
+- **Duplicate status callbacks.** Only the call-start webhook is deduplicated (`ringent_inbound_idempotency_total`); other callbacks are not.
+- **Waiting for a connection is measured at the pool**, not per request: `ringent_db_pool_wait` covers queueing and opening a new connection. SQLAlchemy has no event for it, so the pool's public `connect()` is timed.
+- **Provider request IDs** are not attached to traces.
+
+## Privacy
+
+No label holds a run ID, organization, user, phone number, transcript, prompt, tool name, error text or provider request ID. Labels come from fixed lists (reasons, events, outcomes) or class names (`DeepgramSTTService`); anything else becomes `other` or `custom`. Phone numbers in log lines keep only their last two digits (`+91********10`), and the media socket token is masked in application and proxy logs.
+
+## Tracing
+
+Traces already go through OpenTelemetry to Langfuse. The conversation ID is the run ID, each turn is a span with its number, `turn.user_bot_latency_seconds` and whether it was interrupted, and spans carry `ringent.org_id`. Log lines carry `run_id`, so a call can be followed across logs, traces and the Calls page. Metrics are deliberately not tagged with the run ID; use the logs or traces for one call.
+
+## Dashboard
+
+`deploy/observability/grafana/dashboards/ringent.json` (the "Ringent runtime" dashboard) has panels for call setup by stage, user-to-bot response, interruption, provider timings, tool time, lifecycle events, refusals, call endings by reason, provider errors, event-loop lag and the database pool.
+
+The tests check that every query uses a metric and labels the API really exports. Nobody has yet looked at the panels filled with data from real calls, so treat their shape as unverified until the first real calls have run.

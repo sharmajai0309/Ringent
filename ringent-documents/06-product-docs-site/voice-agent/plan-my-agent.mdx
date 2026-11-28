@@ -1,0 +1,42 @@
+---
+title: "Plan my agent"
+description: "Paste your business document and Ringent plans the call: a menu step, one step per topic, and your own text inside each topic."
+---
+
+**Plan my agent** builds an inbound voice agent from a long description of your business, such as a price list, offers, rules and FAQs. Use it when a few lines are not enough. For a short, simple agent use **Quick create** on the same page.
+
+## How it works
+
+1. **Describe.** On **Voice Agents → Create**, choose *Inbound*, enter the business name, language and voice, and paste your description (up to 30,000 characters). Headings such as `## Pricing` or `## EMI` help; without headings the text is cut into paragraphs.
+2. **Plan.** Ringent cuts the text at its headings and a model groups the sections into topics (for example *Price and stock*, *Offers*, *EMI*, *Warranty*). If no model is available, the headings alone decide.
+3. **Review.** You see the plan before anything is created. Switch topics on or off, rename them, reorder them, edit the text a topic may use, or add a topic of your own.
+4. **Create.** The agent is built from the plan.
+
+Your own text is copied into each topic unchanged. The model only decides which section belongs to which topic; it never writes or rewrites your facts.
+
+## What the agent does on a call
+
+```
+greeting → opening → MENU ⇄ topic steps → goodbye
+```
+
+- Every step can answer from all your text, so a caller who asks three things in one breath gets three answers, with no name asked first. The agent asks for a name only when it notes a booking or a request.
+- A **topic** step is used when a caller wants to be walked through something, such as a booking. The **menu** step sends them there and takes them back.
+- The agent does only what its tools can do. Without a calendar or a payment tool it notes the request and says the team will confirm it.
+- If a topic's text does not contain the answer, the agent says the team will confirm it. It does not guess prices, stock, offers or policies.
+- An unclear or unrelated reply never ends the call. The agent says what it can help with and asks again. The agent ends the call from any step once the caller says they are done.
+- The end of the call extracts a few values from the call (name, what they asked about, next step, plus the ones in your plan) so they appear with the call record.
+
+## Tips
+
+- Keep each topic's text to what callers actually ask. A topic holds up to 6,000 characters.
+- Put tone and privacy rules under headings such as *Language*, *Privacy* or *Closing*; they are applied on every step.
+- Test the agent in the editor with callers who answer off topic, ask for prices that are not in your text, and jump between topics.
+- Outbound agents still use **Quick create**.
+
+## API
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/workflow/create/plan` | Plan an agent from a description. Creates nothing. |
+| `POST /api/v1/workflow/create/from-plan` | Build the agent from a (reviewed) plan. |

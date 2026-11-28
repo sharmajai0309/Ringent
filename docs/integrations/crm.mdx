@@ -1,0 +1,50 @@
+---
+title: "CRM Sync"
+description: "Log every call in HubSpot, LeadSquared or Zoho CRM automatically"
+---
+
+## Overview
+
+The **CRM Sync** node runs after each phone call. It finds the customer in your CRM by phone number (creating them if they're new) and adds a note with:
+
+- the call outcome (disposition) and duration
+- the call summary, when your agent has a QA node
+- variables the agent extracted, such as the appointment time
+- links to the recording and transcript
+
+Website-widget and chat sessions are skipped: their phone numbers come from the visitor and can't be trusted.
+
+## Prerequisites
+
+- A Ringent agent that takes phone calls
+- An account in one of the supported CRMs, and its API credentials
+
+## Setup
+
+1. Open your agent, click **+** and add **CRM Sync** from the Integrations group. It doesn't connect to other nodes.
+2. Choose your **CRM** and fill in its credentials:
+
+| CRM | API key / token | Secret | Client ID | Region / API host |
+|---|---|---|---|---|
+| HubSpot | Private app access token with `crm.objects.contacts.read` and `crm.objects.contacts.write` | — | — | — |
+| LeadSquared | Access key | Secret key | — | Your API host, e.g. `api-in21.leadsquared.com` |
+| Zoho CRM | Refresh token from a [Self Client](https://api-console.zoho.in) with scope `ZohoCRM.modules.ALL` | Client secret | Client ID | Data center: `in`, `com`, `eu`, … (default `in`) |
+
+3. Optionally narrow what gets synced:
+   - **Only connected calls** (on by default) skips busy, unanswered and failed calls.
+   - **Only these outcomes** takes comma-separated dispositions, e.g. `interested,callback_requested`.
+4. Save and publish the agent.
+
+## What gets written
+
+| CRM | Customer record | Call log |
+|---|---|---|
+| HubSpot | Contact, matched on `phone` | Note associated with the contact |
+| LeadSquared | Lead, created or updated by phone | Note on the lead |
+| Zoho CRM | Lead, upserted on `Phone` (`Lead_Source` = Ringent) | Note on the lead |
+
+The customer's name and email are taken from extracted variables named `customer_name` or `name`, and `customer_email` or `email`.
+
+## Troubleshooting
+
+Each call's result is stored on the run under **Annotations** as `crm_<node id>`. It holds the CRM record id, the reason the call was skipped, or the error the CRM returned (for example an expired token).

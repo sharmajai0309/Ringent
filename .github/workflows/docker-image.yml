@@ -1,0 +1,228 @@
+name: Build and Push Docker Images
+
+# Builds ringent-api and ringent-ui and pushes them to
+# ghcr.io/<repo owner>/ with the workflow's own GITHUB_TOKEN.
+#
+# Setup:
+#   - Secret SUBMODULES_TOKEN: a fine-grained token with read-only Contents
+#     access to the pipecat fork, used only to fetch submodules. GITHUB_TOKEN
+#     checks out this repo but can't read another private repo.
+#   - Variable BUILD_ARM64=true (optional): also build linux/arm64 on
+#     ubuntu-24.04-arm runners. Off by default; amd64 covers most servers.
+
+on:
+  release:
+    types: [published]
+  # Every push to main publishes :main (and :<short-sha>). Self-hosted installs
+  # that track main (deploy/local/auto_update.ps1) pick it up from there.
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "sdk/**"
+      - "**/*.md"
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag to publish for a manual test run. Defaults to test-<short-sha>."
+        required: false
+        type: string
+      push_latest:
+        description: "Also update :latest. Leave false for test runs."
+        required: false
+        default: false
+        type: boolean
+      build_arm64:
+        description: "Also build linux/arm64 (overrides the BUILD_ARM64 variable)."
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.tags.outputs.short_sha }}
+      version: ${{ steps.tags.outputs.version }}
+      push_latest: ${{ steps.tags.outputs.push_latest }}
+      image_prefix: ${{ steps.tags.outputs.image_prefix }}
+      platforms: ${{ steps.tags.outputs.platforms }}
+    steps:
+      - name: Compute tags and platforms
+        id: tags
+        env:
+          BUILD_ARM64_VAR: ${{ vars.BUILD_ARM64 }}
+          BUILD_ARM64_INPUT: ${{ inputs.build_arm64 }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+            VERSION="${VERSION#ringent-}"
+            VERSION="${VERSION#v}"
+            PUSH_LATEST="true"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="main"
+            PUSH_LATEST="false"
+          else
+            VERSION="${{ inputs.image_tag }}"
+            if [ -z "$VERSION" ]; then
+              VERSION="test-${SHORT_SHA}"
+            fi
+            PUSH_LATEST="${{ inputs.push_latest }}"
+          fi
+
+          PLATFORMS='[{"name":"linux/amd64","runner":"ubuntu-24.04","short":"amd64"}'
+          if [ "$BUILD_ARM64_INPUT" = "true" ] || [ "$BUILD_ARM64_VAR" = "true" ]; then
+            PLATFORMS+=',{"name":"linux/arm64","runner":"ubuntu-24.04-arm","short":"arm64"}'
+          fi
+          PLATFORMS+=']'
+
+          {
+            echo "short_sha=${SHORT_SHA}"
+            echo "version=${VERSION}"
+            echo "push_latest=${PUSH_LATEST}"
+            # Registry paths must be lowercase.
+            echo "image_prefix=ghcr.io/${OWNER,,}"
+            echo "platforms=${PLATFORMS}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - name: ringent-api
+            dockerfile: api/Dockerfile
+            context: .
+          - name: ringent-ui
+            dockerfile: ui/Dockerfile
+            context: .
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
+    runs-on: ${{ matrix.platform.runner }}
+    steps:
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: false
+          dotnet: false
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Credentials stay off so the submodule step below uses its own token.
+          persist-credentials: false
+
+      - name: Check out the pipecat submodule
+        env:
+          # GITHUB_TOKEN can't read the private pipecat fork, so a read-only
+          # SUBMODULES_TOKEN is used just for submodules.
+          SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$SUBMODULES_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth"             submodule update --init --depth 1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.service.context }}
+          file: ${{ matrix.service.dockerfile }}
+          platforms: ${{ matrix.platform.name }}
+          outputs: type=image,name=${{ needs.prepare.outputs.image_prefix }}/${{ matrix.service.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.service.name }}-${{ matrix.platform.short }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service.name }}-${{ matrix.platform.short }}
+
+      - name: Export digest
+        run: |
+          mkdir -p "/tmp/digests/${{ matrix.service.name }}"
+          echo "${{ steps.build.outputs.digest }}" | sed 's/^sha256://' > "/tmp/digests/${{ matrix.service.name }}/${{ matrix.platform.short }}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.service.name }}-${{ matrix.platform.short }}
+          path: /tmp/digests/${{ matrix.service.name }}/${{ matrix.platform.short }}
+          retention-days: 1
+
+  merge:
+    needs:
+      - prepare
+      - build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download API digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-ringent-api-*
+          merge-multiple: true
+          path: /tmp/digests/ringent-api
+
+      - name: Download UI digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-ringent-ui-*
+          merge-multiple: true
+          path: /tmp/digests/ringent-ui
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest lists
+        env:
+          IMAGE_PREFIX: ${{ needs.prepare.outputs.image_prefix }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+          PUSH_LATEST: ${{ needs.prepare.outputs.push_latest }}
+        run: |
+          create_manifest() {
+            service="$1"
+            image="$IMAGE_PREFIX/$service"
+            refs=()
+            for digest_file in /tmp/digests/"$service"/*; do
+              refs+=("$image@sha256:$(cat "$digest_file")")
+            done
+
+            tags=(-t "$image:$VERSION" -t "$image:$SHORT_SHA")
+            if [ "$PUSH_LATEST" = "true" ]; then
+              tags+=(-t "$image:latest")
+            fi
+
+            docker buildx imagetools create "${tags[@]}" "${refs[@]}"
+            echo "- \`$image:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          create_manifest ringent-api
+          create_manifest ringent-ui

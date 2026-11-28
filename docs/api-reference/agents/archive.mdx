@@ -1,0 +1,9 @@
+---
+title: "Delete or Restore Agent"
+description: "Delete (archive) or restore a voice agent"
+openapi: "PUT /api/v1/workflow/{workflow_id}/status"
+---
+
+Send `{"status": "archived"}` to delete an agent, or `{"status": "active"}` to restore it. A deleted agent cannot receive calls. Its history and definition are kept so you can restore it, but only for a limited time: once the agent has been deleted for `DELETED_AGENT_RETENTION_DAYS` days (30 by default), a daily job removes it for good, together with its call history and stored recordings. An agent that a campaign still uses is not removed until the campaign is.
+
+The list endpoint returns `archived_at` (when it was deleted) and `purge_at` (when it will be removed for good) for deleted agents. In the app, deleted agents are under Settings, "Deleted agents".

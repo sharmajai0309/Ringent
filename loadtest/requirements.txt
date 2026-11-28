@@ -1,0 +1,6 @@
+# Load generator, seeding and reporting (the API itself runs from its image).
+aiortc>=1.9,<2
+aiohttp>=3.9,<4
+numpy>=1.26
+requests>=2.31,<3
+psutil>=5.9

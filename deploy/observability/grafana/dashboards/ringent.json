@@ -1,0 +1,869 @@
+{
+  "uid": "ringent-runtime",
+  "title": "Ringent runtime",
+  "tags": [
+    "ringent",
+    "observability"
+  ],
+  "schemaVersion": 39,
+  "version": 6,
+  "editable": true,
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Concurrent voice calls",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 8
+      },
+      "description": "Running voice pipelines, including setup and teardown. An unavailable worker is missing data, not zero calls.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(ringent_active_calls{job=\"ringent\"})",
+          "legendFormat": "calls",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "User-to-bot response latency",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 18,
+        "h": 8
+      },
+      "description": "From the caller's actual silence (VAD stop minus its stop_secs) until the output transport takes the bot's first audio chunk (BotStartedSpeakingFrame, just before it is written to the carrier socket). Includes endpointing, STT, turn detection, LLM and TTS. Excludes carrier and network delay to the caller, and is not provider TTFB.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(ringent_response_latency_seconds_bucket{job=\"ringent\",kind=\"user_to_bot\"}[$__rate_interval])))",
+          "legendFormat": "p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ringent_response_latency_seconds_bucket{job=\"ringent\",kind=\"user_to_bot\"}[$__rate_interval])))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(ringent_response_latency_seconds_bucket{job=\"ringent\",kind=\"user_to_bot\"}[$__rate_interval])))",
+          "legendFormat": "p99",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "AI latency p95 by service and model",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 10
+      },
+      "description": "TTFB, TTFA, and TTFAT are separate measurements. Missing provider measurements are not reported as zero.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, service, model, kind) (rate(ringent_ai_latency_seconds_bucket{job=\"ringent\",conversation_type=\"voice\"}[$__rate_interval])))",
+          "legendFormat": "{{service}} / {{model}} / {{kind}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Call setup by stage (p50 / p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "inbound_webhook: handler time from webhook to stream XML. run_created_to_media_connected: stored run time to media socket (wall clock; includes ringing for outbound calls). media_accepted_to_pipeline_ready: socket handler start to ready for the first response. client_connected_to_greeting: client connected to the greeting starting. Stages are separate; do not add them up as caller-perceived delay.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, stage) (rate(ringent_call_setup_latency_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{stage}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, stage) (rate(ringent_call_setup_latency_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{stage}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Interruption latency (p50 / p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "From the VAD confirming the caller speaking over the bot until the output transport stops the bot's audio (BotStoppedSpeakingFrame after an InterruptionFrame). The carrier's own audio buffer is cleared by a message written immediately after; time to silence at the caller's ear is not measured.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(ringent_interruption_latency_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ringent_interruption_latency_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Provider time to first byte / audio by service (p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Existing ringent_ai_latency: STT, LLM and TTS services' own timings (kind=ttfb, ttfa, ttfat). Not the same as user-to-bot latency.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, service, kind) (rate(ringent_ai_latency_seconds_bucket{job=\"ringent\",conversation_type=\"voice\"}[$__rate_interval])))",
+          "legendFormat": "{{service}} {{kind}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Tool execution time (p50 / p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "description": "From the function call starting to its result, all tools together (tool names are not labels).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(ringent_tool_duration_seconds_bucket{job=\"ringent\",conversation_type=\"voice\"}[$__rate_interval])))",
+          "legendFormat": "p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ringent_tool_duration_seconds_bucket{job=\"ringent\",conversation_type=\"voice\"}[$__rate_interval])))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Call lifecycle (events per second)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Counts of each step a call passes. Compare run_created with media_connected and pipeline_ready to see where calls drop out. Inbound webhooks that were refused do not appear here; see the rejections panel.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (event, direction) (rate(ringent_call_events_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{event}} {{direction}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Calls refused (per second, by stage and reason)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Inbound webhooks and media sockets turned away, with a bounded reason.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (stage, reason) (rate(ringent_call_rejections_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{stage}} {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Calls ended (per second, by outcome and reason)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "description": "One count per call at the moment it is ended. outcome is completed, failed (pipeline_error, unexpected_error) or timed_out (duration or idle limit).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome, reason) (rate(ringent_call_terminations_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{outcome}} {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Provider errors (per second, by service and category)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Errors the STT, LLM and TTS services report. Timeouts appear under category=connectivity; retries are not separately counted.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service, category) (rate(ringent_provider_errors_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{service}} {{category}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Event-loop lag (p95 / max over last minute)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "description": "How late the API's event loop wakes from a 100 ms sleep. Sustained growth means the worker is saturated.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (quantile) (ringent_event_loop_lag_seconds{job=\"ringent\"})",
+          "legendFormat": "{{quantile}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Database pool",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Connections by state. in_use close to limit means requests will start waiting for a connection. The wait itself is not measured.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (state) (ringent_db_pool_connections{job=\"ringent\"})",
+          "legendFormat": "{{state}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Provider REST requests by outcome (per second)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Telephony and sign-in REST requests through the shared HTTP session. Timeouts: connect_timeout means nothing was sent; total_timeout and read_timeout mean the provider may have acted. Requests inside a provider SDK are not counted.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (provider, outcome) (rate(ringent_provider_http_requests_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{provider}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Provider REST duration (p50 / p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Time from sending a provider REST request to the end of its response (or the failure). Failed requests count at the time they gave up.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, provider) (rate(ringent_provider_http_duration_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{provider}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(ringent_provider_http_duration_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{provider}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Inbound webhook claims (per second, by outcome)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "description": "first: a new call claimed. duplicate_*: a redelivered webhook, by how it was answered. no_identity: a webhook with no usable call id (cannot be deduplicated). takeover: a claim whose first owner died. claim_lost / claim_error should stay at zero.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome, provider) (rate(ringent_inbound_idempotency_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{provider}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Database connection wait and hold (p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "description": "wait: time to get a connection (queueing behind a full pool, or opening a new one). hold: how long a connection stayed checked out; a long hold means a session was kept open across slow work.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ringent_db_pool_wait_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "wait p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ringent_db_connection_hold_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "hold p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Database pool events and statement time",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ringent-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "description": "connect: a new connection was opened. invalidate: one was dropped as broken. checkout_timeout: a caller gave up waiting for a connection (should stay at zero). Statement time is by verb only.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (event) (rate(ringent_db_pool_events_total{job=\"ringent\"}[$__rate_interval]))",
+          "legendFormat": "{{event}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(ringent_db_query_duration_seconds_bucket{job=\"ringent\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{operation}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ringent-prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}

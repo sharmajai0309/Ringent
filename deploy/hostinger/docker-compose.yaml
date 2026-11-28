@@ -1,0 +1,419 @@
+# Ringent — Hostinger VPS Docker Manager deployment
+# =================================================================
+# This variant is for environments where a SHARED, MANAGED Traefik
+# (with Let's Encrypt) already terminates TLS and routes ingress —
+# e.g. Hostinger's VPS Docker Manager catalog.
+#
+# Differences from the canonical docker-compose.yaml:
+#   - No bundled `nginx` service. Traefik is the ingress; we attach
+#     routing intent via labels instead of shipping our own proxy.
+#   - No `cloudflared` tunnel. The app is reachable at a real domain.
+#   - Web tier (ui/api/minio) publishes NO host ports — Traefik reaches
+#     them over its own Docker network. coturn is the ONLY service that
+#     binds host ports, because WebRTC media is UDP and CANNOT traverse
+#     an HTTP reverse proxy.
+#   - `api` runs ENVIRONMENT=production (correct public ICE-candidate
+#     filtering + UDP-first TURN).
+#   - coturn is configured entirely from CLI flags (no `ringent-init`
+#     renderer, no host bind-mounts). The whole stack is therefore a single
+#     self-contained file — nothing outside it needs to exist on the host,
+#     which is what a catalog compose-import requires.
+#   - FASTAPI_WORKERS is pinned to 1 (see the note on the `api` service).
+#
+# Required .env keys — see .env.example. At minimum:
+#   PUBLIC_HOST, TURN_HOST, TURN_SECRET, OSS_JWT_SECRET,
+#   TRAEFIK_NETWORK, TRAEFIK_CERTRESOLVER, TRAEFIK_ENTRYPOINT
+# =================================================================
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}"
+      POSTGRES_DB: postgres
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # No host port: Postgres is reachable only inside app-network.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      --requirepass ${REDIS_PASSWORD:-redissecret}
+    # No host port: Redis is reachable only inside app-network.
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redissecret}", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    networks:
+      - app-network
+
+  minio:
+    # Community MinIO fork (github.com/dograh-hq/minio), mirrored to GHCR; upstream
+    # MinIO no longer publishes images.
+    image: ${REGISTRY:-ghcr.io/eryon-ai}/minio:2026.09.22
+    container_name: minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-minioadmin}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-minioadmin}"
+      MINIO_API_CORS_ALLOW_ORIGIN: "*"
+    # No host ports. Browsers fetch audio via Traefik at
+    # https://${PUBLIC_HOST}/voice-audio/... using presigned URLs. The bucket
+    # is private and the URLs are signed for ${PUBLIC_HOST}, so the proxy must
+    # forward the Host header unchanged (Traefik does). For console admin,
+    # port-forward 9001 over SSH instead of publishing it.
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik-proxy}"
+      # Audio file downloads. Highest priority so it wins over the UI catch-all.
+      - "traefik.http.routers.ringent-audio.rule=Host(`${PUBLIC_HOST}`) && PathPrefix(`/voice-audio`)"
+      - "traefik.http.routers.ringent-audio.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.ringent-audio.tls=true"
+      - "traefik.http.routers.ringent-audio.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.ringent-audio.priority=20"
+      - "traefik.http.services.ringent-audio.loadbalancer.server.port=9000"
+    networks:
+      - app-network
+      - traefik
+
+  # TURN/STUN relay for WebRTC NAT traversal. This is the voice media path —
+  # it is UDP and is NOT, and cannot be, proxied by Traefik. These host ports
+  # MUST be published and opened in the VPS firewall, and TURN_HOST must be the
+  # VPS public IP (or a domain resolving to it). Without this, calls connect
+  # (signaling succeeds over Traefik) but carry NO audio.
+  #
+  # Configured entirely from CLI flags (`-n` disables config-file lookup), so
+  # the stack ships no host-side config and needs no init/renderer container —
+  # it is a single self-contained file, which is what a catalog import requires.
+  coturn:
+    image: coturn/coturn:4.8.0
+    container_name: coturn
+    restart: unless-stopped
+    command:
+      - -n
+      - "--listening-port=3478"
+      - "--tls-listening-port=5349"
+      - "--min-port=49152"
+      - "--max-port=49200"
+      - "--external-ip=${TURN_HOST}"
+      - "--realm=ringent.in"
+      - --use-auth-secret
+      - "--static-auth-secret=${TURN_SECRET}"
+      - --fingerprint
+      - --no-cli
+      - --no-multicast-peers
+      - "--log-file=stdout"
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "5349:5349/udp"
+      - "5349:5349/tcp"
+      - "49152-49200:49152-49200/udp"
+    networks:
+      - app-network
+
+  # Knowledge-base search for Ringent-managed models: about 725 MB of memory.
+  embeddings:
+    image: ${REGISTRY:-ghcr.io/eryon-ai}/ringent-embeddings:${RINGENT_VERSION:-latest}
+    build: ../../docker/embeddings
+    restart: unless-stopped
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8020/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    networks:
+      - app-network
+
+  api:
+    image: ${REGISTRY:-ghcr.io/eryon-ai}/ringent-api:${RINGENT_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      # production => drop private-IP host ICE candidates on a public VPS and
+      # order TURN URIs UDP-first. Required for correct remote WebRTC.
+      ENVIRONMENT: "production"
+      LOG_LEVEL: "INFO"
+
+      # Signs the media WebSocket URL a carrier dials back. Required in production:
+      # the API refuses to start without it (openssl rand -hex 32).
+      TELEPHONY_WS_TOKEN_SECRET: "${TELEPHONY_WS_TOKEN_SECRET:?set TELEPHONY_WS_TOKEN_SECRET in .env (openssl rand -hex 32)}"
+      TELEPHONY_WS_TOKEN_ENFORCE: "true"
+      # How long a token can be used to connect, in seconds (empty = 300).
+      TELEPHONY_WS_TOKEN_TTL_SECONDS: "${TELEPHONY_WS_TOKEN_TTL_SECONDS:-}"
+
+      # Provider REST deadlines (seconds) and connection limits for calls to
+      # telephony providers and sign-in services. Leave unset (empty) to use the
+      # built-in defaults: connect 3, lookups 10, actions 20; pool 100, 50 per
+      # host. Invalid values stop the API at start and name the setting.
+      PROVIDER_HTTP_CONNECT_TIMEOUT_SECONDS: "${PROVIDER_HTTP_CONNECT_TIMEOUT_SECONDS:-}"
+      PROVIDER_HTTP_TIMEOUT_SECONDS: "${PROVIDER_HTTP_TIMEOUT_SECONDS:-}"
+      PROVIDER_HTTP_ACTION_TIMEOUT_SECONDS: "${PROVIDER_HTTP_ACTION_TIMEOUT_SECONDS:-}"
+      PROVIDER_HTTP_POOL_LIMIT: "${PROVIDER_HTTP_POOL_LIMIT:-}"
+      PROVIDER_HTTP_POOL_LIMIT_PER_HOST: "${PROVIDER_HTTP_POOL_LIMIT_PER_HOST:-}"
+
+      # Database pool, PER PROCESS (every uvicorn, ARQ, ARI manager and campaign
+      # orchestrator process in this container opens its own pool). Defaults when
+      # empty: size 5, overflow 10, wait 30 s, no recycle, no warm-up. The most
+      # connections this container can hold is 4 x (size + overflow): one uvicorn
+      # (FASTAPI_WORKERS is pinned to 1), one ARQ worker, the ARI manager and the
+      # campaign orchestrator. It must stay under PostgreSQL's max_connections
+      # (default 100, 97 usable). See docs/deployment/scaling.
+      DB_POOL_SIZE: "${DB_POOL_SIZE:-}"
+      DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-}"
+      DB_POOL_TIMEOUT_SECONDS: "${DB_POOL_TIMEOUT_SECONDS:-}"
+      DB_POOL_RECYCLE_SECONDS: "${DB_POOL_RECYCLE_SECONDS:-}"
+      DB_POOL_WARM_CONNECTIONS: "${DB_POOL_WARM_CONNECTIONS:-}"
+
+      # Repeated inbound-call webhooks (empty = built-in 30 s lease, 3 s wait).
+      INBOUND_CLAIM_LEASE_SECONDS: "${INBOUND_CLAIM_LEASE_SECONDS:-}"
+      INBOUND_DUPLICATE_WAIT_SECONDS: "${INBOUND_DUPLICATE_WAIT_SECONDS:-}"
+
+      # Metrics are OFF by default. Turning them on exposes GET /api/v1/metrics, which
+      # answers only to a caller that sends the X-Ringent-Devops-Secret header. This
+      # bundle ships no Prometheus; scrape from inside the network (docs: Metrics
+      # and latency) and do not route that path publicly.
+      ENABLE_PROMETHEUS_METRICS: "${ENABLE_PROMETHEUS_METRICS:-false}"
+      RINGENT_DEVOPS_SECRET: "${RINGENT_DEVOPS_SECRET:-}"
+
+      # Public HTTPS origin (Traefik-terminated). Used for absolute URLs and
+      # for verifying inbound telephony webhook signatures.
+      BACKEND_API_ENDPOINT: "https://${PUBLIC_HOST}"
+
+      DATABASE_URL: "postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/postgres"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:-redissecret}@redis:6379"
+
+      ENABLE_AWS_S3: "false"
+      MINIO_ENDPOINT: "minio:9000"
+      # Full public URL browsers use to fetch audio. Traefik routes
+      # /voice-audio/ to minio:9000. This replaces the nginx sub_filter hack.
+      MINIO_PUBLIC_ENDPOINT: "https://${PUBLIC_HOST}"
+      # Must match the MinIO root creds above (same env vars).
+      MINIO_ACCESS_KEY: "${MINIO_ROOT_USER:-minioadmin}"
+      MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:-minioadmin}"
+      MINIO_BUCKET: "voice-audio"
+      MINIO_SECURE: "false"
+
+      # IMPORTANT: pinned to 1. The image launches FASTAPI_WORKERS as
+      # independent uvicorn processes on consecutive ports (8000, 8001, ...)
+      # expecting the bundled nginx to least_conn-balance long-lived
+      # WebSockets across them. We dropped that nginx for Traefik, and a
+      # managed Traefik (label provider) can only target one port — so values
+      # >1 would leave the extra workers idle. The container also runs
+      # singletons (telephony ARI manager, campaign orchestrator) + migrations
+      # that must run exactly once. Scale vertically (bigger VPS) here; do not
+      # raise this and do not naively replicate this service.
+      FASTAPI_WORKERS: "1"
+
+      # Optional background services started inside this container. The ARI
+      # manager only serves Asterisk/ARI telephony and holds about 225 MB while
+      # idle; set ENABLE_ARI_MANAGER=false in .env if you don't use Asterisk.
+      # Leave the campaign orchestrator on unless you never run campaigns.
+      ENABLE_ARI_MANAGER: "${ENABLE_ARI_MANAGER:-true}"
+      ENABLE_CAMPAIGN_ORCHESTRATOR: "${ENABLE_CAMPAIGN_ORCHESTRATOR:-true}"
+
+      # Trust Traefik's X-Forwarded-Proto: https so request.url is https and
+      # inbound webhook signature checks pass. REQUIRED, no default: the address
+      # or CIDR of the Traefik network is provider-specific and guessing it (or
+      # trusting "*") would let any peer set the URL the signatures are checked
+      # against. Find it with `docker network inspect $TRAEFIK_NETWORK`.
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:?set FORWARDED_ALLOW_IPS in .env to the address or CIDR of the Traefik network (docker network inspect)}"
+
+      # TURN — must match coturn. TURN_HOST is the VPS public IP / TURN domain.
+      # This stack always runs coturn, so TURN is unconditionally enabled.
+      ENABLE_COTURN: "true"
+      TURN_HOST: "${TURN_HOST:?TURN_HOST is required for WebRTC media}"
+      TURN_SECRET: "${TURN_SECRET:?TURN_SECRET is required for WebRTC media}"
+      FORCE_TURN_RELAY: "${FORCE_TURN_RELAY:-false}"
+
+      OSS_JWT_SECRET: "${OSS_JWT_SECRET:?OSS_JWT_SECRET must be set to a strong secret}"
+
+      # "saas" for a hosted Ringent (paid signups, email verification on by
+      # default); "oss" for a self-hosted install.
+      DEPLOYMENT_MODE: "${DEPLOYMENT_MODE:-saas}"
+      # Public URL of the UI. Emailed links (verification, password reset,
+      # team invites) point here.
+      UI_APP_URL: "${UI_APP_URL:-https://${PUBLIC_HOST}}"
+      # Required in saas mode: the origins allowed to call the API with cookies.
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-https://${PUBLIC_HOST}}"
+
+      # Transactional email. EMAIL_PROVIDER: resend | smtp | log (log writes the
+      # email, links included, to the API log — fine for a local install only).
+      EMAIL_PROVIDER: "${EMAIL_PROVIDER:-log}"
+      EMAIL_FROM: "${EMAIL_FROM:-Ringent <no-reply@ringent.in>}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+      # Unset: on for DEPLOYMENT_MODE=saas, off otherwise.
+      REQUIRE_EMAIL_VERIFICATION: "${REQUIRE_EMAIL_VERIFICATION:-}"
+      # New companies wait for a superuser to approve them (Super Admin ->
+      # Companies). Unset: on for DEPLOYMENT_MODE=saas, off otherwise.
+      REQUIRE_ORGANIZATION_APPROVAL: "${REQUIRE_ORGANIZATION_APPROVAL:-}"
+
+      # Prepaid wallet billing with Razorpay top-ups (amounts in paise).
+      BILLING_ENABLED: "${BILLING_ENABLED:-false}"
+      BILLING_CURRENCY: "${BILLING_CURRENCY:-INR}"
+      BILLING_PRICE_PER_MINUTE_MINOR: "${BILLING_PRICE_PER_MINUTE_MINOR:-200}"
+      BILLING_MANAGED_PRICE_PER_MINUTE_MINOR: "${BILLING_MANAGED_PRICE_PER_MINUTE_MINOR:-600}"
+      BILLING_MIN_BALANCE_MINOR: "${BILLING_MIN_BALANCE_MINOR:-200}"
+      BILLING_SIGNUP_CREDIT_MINOR: "${BILLING_SIGNUP_CREDIT_MINOR:-0}"
+      BILLING_MIN_TOPUP_MINOR: "${BILLING_MIN_TOPUP_MINOR:-10000}"
+      BILLING_MAX_TOPUP_MINOR: "${BILLING_MAX_TOPUP_MINOR:-50000000}"
+      RAZORPAY_KEY_ID: "${RAZORPAY_KEY_ID:-}"
+      RAZORPAY_KEY_SECRET: "${RAZORPAY_KEY_SECRET:-}"
+      RAZORPAY_WEBHOOK_SECRET: "${RAZORPAY_WEBHOOK_SECRET:-}"
+
+      # Ringent-managed models (your provider keys, never shown to customers).
+      MANAGED_GROQ_API_KEY: "${MANAGED_GROQ_API_KEY:-}"
+      MANAGED_DEEPGRAM_API_KEY: "${MANAGED_DEEPGRAM_API_KEY:-}"
+      MANAGED_SARVAM_API_KEY: "${MANAGED_SARVAM_API_KEY:-}"
+      MANAGED_OPENAI_API_KEY: "${MANAGED_OPENAI_API_KEY:-}"
+      MANAGED_EMBEDDINGS_URL: "http://embeddings:8020/v1"
+
+      # Security. DATA_ENCRYPTION_KEY encrypts stored credentials and two-factor
+      # secrets. The API refuses to start without it here. Losing it loses every stored
+      # credential: back it up apart from the database. Turnstile keys turn on the
+      # sign-up CAPTCHA.
+      DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-}"
+      DATA_ENCRYPTION_KEYS_PREVIOUS: "${DATA_ENCRYPTION_KEYS_PREVIOUS:-}"
+      ALLOW_PLAINTEXT_CREDENTIAL_READS: "${ALLOW_PLAINTEXT_CREDENTIAL_READS:-}"
+      OUTBOUND_URL_ALLOWED_HOSTS: "${OUTBOUND_URL_ALLOWED_HOSTS:-}"
+      TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:-}"
+      TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY:-}"
+      RATE_LIMITS_ENABLED: "${RATE_LIMITS_ENABLED:-true}"
+
+      ENABLE_TELEMETRY: "${ENABLE_TELEMETRY:-false}"
+      POSTHOG_API_KEY: "${POSTHOG_API_KEY:-}"
+      POSTHOG_HOST: "https://us.i.posthog.com"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'python -c "import urllib.request; urllib.request.urlopen(''http://localhost:8000/api/v1/health'').read()"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik-proxy}"
+      # REST API + the signaling WebSocket (/api/v1/ws/signaling/...).
+      # Traefik upgrades WebSockets automatically — no extra labels needed.
+      # Higher priority than the UI so /api/v1 is matched first.
+      - "traefik.http.routers.ringent-api.rule=Host(`${PUBLIC_HOST}`) && PathPrefix(`/api/v1`)"
+      - "traefik.http.routers.ringent-api.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.ringent-api.tls=true"
+      - "traefik.http.routers.ringent-api.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.ringent-api.priority=10"
+      - "traefik.http.services.ringent-api.loadbalancer.server.port=8000"
+      # Security headers (HSTS) for every Ringent router, and a per-IP rate
+      # limit on sign-in / sign-up / password reset in front of the API's own.
+      - "traefik.http.middlewares.ringent-security.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.ringent-security.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.ringent-auth-limit.ratelimit.average=30"
+      - "traefik.http.middlewares.ringent-auth-limit.ratelimit.period=1m"
+      - "traefik.http.middlewares.ringent-auth-limit.ratelimit.burst=20"
+      - "traefik.http.routers.ringent-api.middlewares=ringent-security"
+      - "traefik.http.routers.ringent-auth.rule=Host(`${PUBLIC_HOST}`) && PathPrefix(`/api/v1/auth`)"
+      - "traefik.http.routers.ringent-auth.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.ringent-auth.tls=true"
+      - "traefik.http.routers.ringent-auth.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.ringent-auth.priority=30"
+      - "traefik.http.routers.ringent-auth.service=ringent-api"
+      - "traefik.http.routers.ringent-auth.middlewares=ringent-security,ringent-auth-limit"
+    networks:
+      - app-network
+      - traefik
+
+  ui:
+    image: ${REGISTRY:-ghcr.io/eryon-ai}/ringent-ui:${RINGENT_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      HOSTNAME: "0.0.0.0"
+      # Server-side (SSR) calls stay on the internal Docker network.
+      BACKEND_URL: "${BACKEND_URL:-http://api:8000}"
+      NODE_ENV: "oss"
+      ENABLE_TELEMETRY: "${ENABLE_TELEMETRY:-false}"
+      POSTHOG_KEY: "${POSTHOG_KEY:-}"
+      POSTHOG_HOST: "https://us.posthog.com"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 --spider http://127.0.0.1:3010 || exit 1",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik-proxy}"
+      # Catch-all for everything that is not /api/v1 or /voice-audio.
+      - "traefik.http.routers.ringent-ui.rule=Host(`${PUBLIC_HOST}`)"
+      - "traefik.http.routers.ringent-ui.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.ringent-ui.tls=true"
+      - "traefik.http.routers.ringent-ui.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.ringent-ui.priority=1"
+      - "traefik.http.services.ringent-ui.loadbalancer.server.port=3010"
+      - "traefik.http.routers.ringent-ui.middlewares=ringent-security"
+    networks:
+      - app-network
+      - traefik
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio-data:
+    driver: local
+
+networks:
+  # Internal network for service-to-service traffic (db, redis, minio, coturn).
+  app-network:
+    driver: bridge
+  # The EXTERNAL network that the managed Traefik is attached to. Its name is
+  # provider-specific — set TRAEFIK_NETWORK in .env to match Hostinger's actual
+  # Traefik network. This file does not create it; it must already exist.
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik-proxy}
