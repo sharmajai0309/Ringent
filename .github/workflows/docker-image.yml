@@ -177,14 +177,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download API digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digest-ringent-api-*
           merge-multiple: true
           path: /tmp/digests/ringent-api
 
       - name: Download UI digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digest-ringent-ui-*
           merge-multiple: true
