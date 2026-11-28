@@ -51,7 +51,7 @@
     "react-dom": "^19.3.0",
     "react-hook-form": "^7.91.0",
     "react-international-phone": "^4.8.0",
-    "react-timezone-select": "^3.3.3",
+    "react-timezone-select": "^4.1.0",
     "recharts": "^3.10.1",
     "shadcn-ui": "^0.9.5",
     "sonner": "^2.0.8",
